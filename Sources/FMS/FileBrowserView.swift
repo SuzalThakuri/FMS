@@ -388,7 +388,7 @@ private struct FileBrowserTable: View, @preconcurrency Equatable {
 
     var body: some View {
         Table(of: FileBrowserItem.self, selection: $selection, sortOrder: $sort) {
-            TableColumn("Name", sortUsing: FileBrowserSort(column: .name)) { FileBrowserNameCell(item: $0, drop: drop) }.width(min: 180, ideal: 240)
+            TableColumn("Name", sortUsing: FileBrowserSort(column: .name)) { FileBrowserNameCell(item: $0, drop: drop).equatable() }.width(min: 180, ideal: 240)
             TableColumn("Status") { FileBrowserStatusCell(model: model, url: $0.url) }.width(min: 90, ideal: 100)
             TableColumn("Date Modified", sortUsing: FileBrowserSort(column: .modified)) { item in
                 Text(item.modified?.formatted(date: .abbreviated, time: .shortened) ?? "–").foregroundStyle(.secondary)
@@ -443,10 +443,14 @@ private struct FileBrowserPlaceButton: View {
     }
 }
 
-private struct FileBrowserNameCell: View {
+/// Compared by item, because `drop` never compares equal and every visible icon would be drawn again on each click.
+/// An older `drop` is fine to keep: it uses nothing that was captured when the row was made.
+private struct FileBrowserNameCell: View, @preconcurrency Equatable {
     let item: FileBrowserItem
     let drop: ([URL], URL) -> Bool
     @State private var isTargeted = false
+
+    static func == (a: Self, b: Self) -> Bool { a.item == b.item }
 
     var body: some View {
         // Only real folders take drops, never links to them.

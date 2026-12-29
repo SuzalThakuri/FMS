@@ -111,3 +111,30 @@ private func git(_ args: [String], in folder: URL) throws {
     #expect(try Comparer().compare(old, new).map(\.path) == ["docs2.txt"])
     #expect(try !Comparer().areIdentical(tree(["a.txt"]), new))
 }
+
+@Test func unchangedIdenticalCopiesAreNotReadAgainButAnyWriteIs() throws {
+    let a = try makeTempFolder(), b = try makeTempFolder(), memo = IdenticalMemo(), id = UUID()
+    defer { for u in [a, b] { try? FileManager.default.removeItem(at: u) } }
+    for u in [a, b] { try write("same", to: "f", in: u); try write("x", to: "sub/g", in: u) }
+    func same(readable: Bool = true) throws -> Bool {
+        var old = try FileTree.folder(a), new = try FileTree.folder(b)
+        if !readable { old.resolve = { _ in nil }; new.resolve = { _ in nil } } // reading any byte now throws
+        return try comparer.areIdentical(old, new, memo: memo, id: id)
+    }
+    #expect(throws: (any Error).self) { try same(readable: false) }
+    #expect(try same())
+    #expect(try same(readable: false))
+    for folder in [a, b] {
+        // Overwritten in place with the same size, and the old date put back.
+        let file = folder.appendingPathComponent("f"), date = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as! Date
+        for (text, expected) in [("eman", false), ("same", true)] {
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.write(contentsOf: Data(text.utf8)); try handle.close()
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            #expect(try same() == expected)
+        }
+    }
+    #expect(try same(readable: false))
+    try write("new", to: "h", in: b)
+    #expect(try !same())
+}

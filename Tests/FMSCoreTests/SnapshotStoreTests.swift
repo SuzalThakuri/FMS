@@ -200,6 +200,31 @@ import Testing
         #expect(try text(try await s.tree(for: taken[1].id), "a") == "version 1")
     }
 
+    @Test func repeatedPrunesCountBlobsCorrectly() async throws {
+        defer { cleanup() }
+        let s = store(), later = Date().addingTimeInterval(91 * 86_400)
+        func save(_ text: String) async throws -> Snapshot {
+            try write(text, to: "a", in: work)
+            return try #require(try await s.take(of: work, copyID: id))
+        }
+        _ = try await save("one"); _ = try await s.prune()
+        _ = try await save("two"); _ = try await s.prune()
+        let last = try await save("one")
+        // Both old ones go, but "one" is still used by the newest.
+        #expect(try await s.prune(now: later).removedSnapshots == 2)
+        #expect(try blobNames().count == 1)
+        #expect(try text(try await s.tree(for: last.id), "a") == "one")
+        // A blob that was deleted before is needed again.
+        let again = try await save("two")
+        _ = try await s.prune()
+        #expect(try blobNames().count == 2)
+        #expect(try text(try await s.tree(for: again.id), "a") == "two")
+        // Damage is noticed even in a manifest that was already counted.
+        try Data().write(to: manifest(again))
+        await #expect(throws: SnapshotError.self) { try await s.prune(now: later) }
+        #expect(try blobNames().count == 2)
+    }
+
     @Test func prunesOldestFirstToFitAndReportsWhenItCannot() async throws {
         defer { cleanup() }
         let s = store()
@@ -214,7 +239,7 @@ import Testing
         var limits = StorageLimits(); limits.maxBytes = 2_500_000; limits.minimumFreeBytes = 0
         await s.updateLimits(limits)
         let result = try await s.prune(now: Date())
-        #expect(result == { var r = PruneResult(); r.removedSnapshots = 1; r.freedBytes = result.freedBytes; return r }())
+        #expect(result == { var r = PruneResult(); r.removedSnapshots = 1; r.freedBytes = result.freedBytes; r.usedBytes = result.usedBytes; return r }())
         #expect(result.freedBytes >= 1_000_000)
         #expect(try await s.snapshots(for: id) == taken[1...].reversed())
         limits.maxBytes = 10

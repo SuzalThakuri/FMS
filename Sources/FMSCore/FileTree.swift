@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Names that are never the user's own work: skipped for dates, history and comparison.
@@ -26,6 +27,9 @@ public struct FileTree: Sendable {
     public var resolve: @Sendable (String) -> URL?
     /// Files or folders that exist only in iCloud, so their contents are unknown here.
     public var notDownloaded: [String] = []
+    /// Changes whenever any file here is written to, replaced, added or removed, even if its size and date are put back.
+    /// Nil if the disk can't promise that.
+    var stamp: SHA256Digest?
     public init(entries: [FileEntry], resolve: @escaping @Sendable (String) -> URL?) {
         self.entries = entries; self.resolve = resolve
     }
@@ -34,19 +38,30 @@ public struct FileTree: Sendable {
     public static func folder(_ root: URL) throws -> FileTree {
         var blocked: String?
         var cloudOnly: [String] = []
-        let entries = try walk(root, unreadable: { blocked = blocked ?? $0 }, notDownloaded: { cloudOnly.append($0) })
+        var volume = statfs(), rootStatus = stat(), hasher = SHA256()
+        // Only APFS is trusted to record every write to the nanosecond; exFAT, for example, keeps no change time.
+        var canStamp = statfs(root.path, &volume) == 0 && stat(root.path, &rootStatus) == 0
+            && withUnsafeBytes(of: volume.f_fstypename) { $0.starts(with: Array("apfs\0".utf8)) }
+        let entries = try walk(root, unreadable: { blocked = blocked ?? $0 }, notDownloaded: { cloudOnly.append($0) }, examined: { path, st in
+            if st.st_dev != rootStatus.st_dev { canStamp = false }
+            hasher.update(data: Data(path.utf8))
+            // The change time can't be set by apps, unlike the modification date.
+            let numbers = [0, Int64(bitPattern: st.st_ino), st.st_size, Int64(st.st_mtimespec.tv_sec), Int64(st.st_mtimespec.tv_nsec), Int64(st.st_ctimespec.tv_sec), Int64(st.st_ctimespec.tv_nsec)]
+            numbers.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        })
         if let blocked {
             throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: root.appendingPathComponent(blocked).path])
         }
         var tree = FileTree(entries: entries, resolve: { root.appendingPathComponent($0) })
         tree.notDownloaded = cloudOnly
+        if canStamp { tree.stamp = hasher.finalize() }
         return tree
     }
 
     /// The user's own regular files under `root`, sorted by path. Symlinks are never followed,
     /// and iCloud files that aren't downloaded are skipped so reading them can't trigger a download.
     /// Throws if `root` is unreadable; unreadable subfolders are reported via `unreadable`.
-    public static func walk(_ root: URL, unreadable: ((String) -> Void)? = nil, notDownloaded: ((String) -> Void)? = nil) throws -> [FileEntry] {
+    public static func walk(_ root: URL, unreadable: ((String) -> Void)? = nil, notDownloaded: ((String) -> Void)? = nil, examined: ((String, stat) -> Void)? = nil) throws -> [FileEntry] {
         var result: [FileEntry] = []
         func visit(_ dir: String, _ prefix: String) throws {
             for name in try FileManager.default.contentsOfDirectory(atPath: dir) {
@@ -67,6 +82,7 @@ public struct FileTree: Sendable {
                     do { try visit(full, prefix + name + "/") } catch let e as CancellationError { throw e } catch { unreadable?(prefix + name) }
                 case S_IFREG:
                     if JunkRules.files.contains(name) { continue }
+                    examined?(prefix + name, st)
                     let t = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
                     result.append(FileEntry(path: prefix + name, size: st.st_size, modified: Date(timeIntervalSince1970: t)))
                 default: continue
