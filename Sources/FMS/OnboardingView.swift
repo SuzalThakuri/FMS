@@ -1,0 +1,8 @@
+import FMSCore
+import SwiftUI
+
+struct OnboardingView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View { Text("OnboardingView") }
+}

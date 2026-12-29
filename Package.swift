@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(name: "FMSCore"),
         .executableTarget(name: "FMS", dependencies: ["FMSCore"]),
-        .testTarget(name: "FMSCoreTests", dependencies: ["FMSCore"]),
+        .testTarget(name: "FMSCoreTests", dependencies: ["FMSCore", "FMS"]),
     ]
 )
