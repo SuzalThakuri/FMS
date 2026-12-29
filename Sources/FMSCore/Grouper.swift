@@ -36,7 +36,7 @@ public enum CopyGrouper {
     }
 
     /// Jaccard similarity >= threshold.
-    private static func overlap(_ a: Set<String>, _ b: Set<String>, atLeast threshold: Double) -> Bool {
+    static func overlap(_ a: Set<String>, _ b: Set<String>, atLeast threshold: Double) -> Bool {
         let small = min(a.count, b.count), large = max(a.count, b.count)
         // Jaccard can't exceed small/large, so most pairs never need the set intersection.
         guard small > 0, Double(small) >= threshold * Double(large) else { return false }
