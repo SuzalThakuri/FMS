@@ -21,7 +21,7 @@ struct SidebarView: View {
                 }
                 if shown.isEmpty {
                     Text(!search.isEmpty ? "No projects match “\(search)”." : model.isScanning || !model.isReady ? "Looking for your projects…" : "No projects found yet.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.quiet)
                 }
             }
         }
@@ -44,7 +44,7 @@ struct SidebarView: View {
         return Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(project.name)
-                Text(project.copyCount + (current.map { " · Current: \($0.name)" } ?? "")).font(.caption).foregroundStyle(.secondary)
+                Text(project.copyCount + (current.map { " · Current: \($0.name)" } ?? "")).font(.caption).foregroundStyle(.quiet)
             }
             .lineLimit(1).truncationMode(.middle)
         } icon: { Image(systemName: "square.stack.3d.up") }
@@ -77,7 +77,7 @@ struct SidebarView: View {
                 .disabled(model.isScanning || !model.isReady)
                 .help("Look for new, renamed and removed project folders")
         }
-        .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+        .font(.caption).foregroundStyle(.quiet).monospacedDigit().lineLimit(1)
         .padding(.horizontal, Theme.gap).padding(.vertical, 10)
         .background(.bar)
         .overlay(alignment: .top) { VStack { Divider() } }

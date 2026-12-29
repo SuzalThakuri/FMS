@@ -12,7 +12,8 @@ struct ProjectView: View {
     @State private var visits = 0
     @State private var prompt: Prompt?
     @State private var isPrompting = false
-    @State private var text = ""
+    /// A note or a new name, asked for in a sheet that starts in its text field.
+    @State private var typing: Prompt?
     @State private var leaving: ProjectCopy?
     @State private var isChoosingFolder = false
     @State private var busy: String?
@@ -20,10 +21,11 @@ struct ProjectView: View {
 
     private enum Tab: String, CaseIterable { case copies, history, compare }
     private struct Notice: Equatable { var text: String; var url: URL? }
-    fileprivate struct Prompt {
+    fileprivate struct Prompt: Identifiable {
         enum Kind { case note, rename, archive, trash }
         var kind: Kind
         var copy: ProjectCopy
+        var id: ProjectCopy.ID { copy.id }
     }
 
     var body: some View {
@@ -37,6 +39,7 @@ struct ProjectView: View {
                 case .compare: CompareView(project: project).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .navigationTitle(project.name)
             .task(id: project.copies.map(\.url.path) + ["\(visits)"]) {
                 let paths = project.copies.map(\.url.path)
                 repeat {
@@ -48,6 +51,7 @@ struct ProjectView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in visits += 1 }
             .alert(promptTitle, isPresented: $isPrompting, presenting: prompt, actions: promptActions) { promptMessage($0, project) }
+            .sheet(item: $typing) { typingSheet($0) }
             .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
                 guard case .success(let parent) = result, let copy = leaving else { return }
                 run("Moving “\(copy.name)”…") {
@@ -56,10 +60,11 @@ struct ProjectView: View {
             }
             .fileDialogDefaultDirectory(model.home)
             .fileDialogMessage("Choose the folder to move “\(leaving?.name ?? "")” into.")
-            .fileDialogConfirmationLabel("Move here")
+            .fileDialogConfirmationLabel("Move Here")
         } else {
             ContentUnavailableView("This project is no longer here", systemImage: "folder.badge.questionmark",
                                    description: Text("Its folders were moved, deleted or added to another project. Choose a project in the sidebar."))
+                .navigationTitle("Project")
         }
     }
 
@@ -92,11 +97,12 @@ struct ProjectView: View {
                     if let current = project.copies.first(where: { $0.status == .current }) {
                         card(current, project)
                         if project.copies.count == 1 {
-                            Text("FMS has found no other copies of this project. If you make one, it will appear here.").font(.callout).foregroundStyle(.secondary)
+                            Text("FMS has found no other copies of this project. If you make one, it will appear here.").font(.callout).foregroundStyle(.quiet)
                         }
                     }
-                    grid("Other copies", others, project)
-                    grid("Archived", recent.filter { $0.status == .archived }, project)
+                    grid("Other copies", others, project, note: projectCopiesNote(others, in: project))
+                    grid("Archived", recent.filter { $0.status == .archived }, project,
+                         note: "Put away in \((model.archiveRoot.path as NSString).abbreviatingWithTildeInPath). Nothing in them was deleted, and you can move them out again.")
                 }
                 .padding(Theme.padding)
                 .animation(reduceMotion ? nil : .snappy, value: project)
@@ -124,10 +130,13 @@ struct ProjectView: View {
         }
     }
 
-    @ViewBuilder private func grid(_ title: String, _ copies: [ProjectCopy], _ project: Project) -> some View {
+    @ViewBuilder private func grid(_ title: String, _ copies: [ProjectCopy], _ project: Project, note: String) -> some View {
         if !copies.isEmpty {
             VStack(alignment: .leading, spacing: Theme.gap) {
-                Text("\(title) (\(copies.count.formatted()))").font(.headline).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(title) (\(copies.count.formatted()))").font(.headline).accessibilityAddTraits(.isHeader)
+                    if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true) }
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: Theme.gap, alignment: .top)], spacing: Theme.gap) {
                     ForEach(copies) { card($0, project) }
                 }
@@ -137,9 +146,8 @@ struct ProjectView: View {
 
     private func card(_ copy: ProjectCopy, _ project: Project) -> some View {
         ProjectCard(copy: copy, project: project, missing: missing, now: now, isBusy: busy != nil || model.isWorking) { kind in
-            text = kind == .rename ? copy.name : ""
-            prompt = Prompt(kind: kind, copy: copy)
-            isPrompting = true
+            let new = Prompt(kind: kind, copy: copy)
+            if kind == .note || kind == .rename { typing = new } else { prompt = new; isPrompting = true }
         } duplicate: {
             run("Duplicating “\(copy.name)”…") {
                 await model.duplicate(copy.url).map { Notice(text: "Made “\($0.lastPathComponent)”. It appears here after a short scan.", url: $0) }
@@ -171,8 +179,7 @@ struct ProjectView: View {
     private var promptTitle: String {
         guard let prompt else { return "" }
         return switch prompt.kind {
-        case .note: "Save a snapshot of “\(prompt.copy.name)”?"
-        case .rename: "Rename “\(prompt.copy.name)”"
+        case .note, .rename: ""
         case .archive: "Archive “\(prompt.copy.name)”?"
         case .trash: "Move “\(prompt.copy.name)” to the Trash?"
         }
@@ -181,15 +188,7 @@ struct ProjectView: View {
     @ViewBuilder private func promptActions(_ prompt: Prompt) -> some View {
         let copy = prompt.copy
         switch prompt.kind {
-        case .note:
-            TextField("Note (optional)", text: $text)
-            Button("Save snapshot") { save(copy) }
-        case .rename:
-            TextField("Name", text: $text)
-            Button("Rename") {
-                guard text != copy.name else { return }
-                run("Renaming “\(copy.name)”…") { await model.rename(copy.url, to: text).map { Notice(text: "Renamed to “\($0.lastPathComponent)”") } }
-            }
+        case .note, .rename: EmptyView()
         case .archive:
             Button("Archive") {
                 run("Archiving “\(copy.name)”…") { await model.archive(copy.url).map { Notice(text: "Archived “\(copy.name)”", url: $0) } }
@@ -204,17 +203,28 @@ struct ProjectView: View {
 
     private func promptMessage(_ prompt: Prompt, _ project: Project) -> Text {
         switch prompt.kind {
-        case .note:
-            let old = model.snapshots[prompt.copy.id]?.first?.note.map { ", replacing “\($0)”" } ?? ""
-            return Text("A snapshot remembers how the folder looks now. If nothing changed since the last one, your note is added to that one\(old).")
-        case .rename: return Text("This renames the real folder on your Mac. Its history stays with it.")
-        case .archive: return Text(projectRemovalText(prompt.copy, in: project, archive: model.archiveRoot))
-        case .trash: return Text(projectRemovalText(prompt.copy, in: project, archive: nil))
+        case .note, .rename: Text("")
+        case .archive: Text(projectRemovalText(prompt.copy, in: project, archive: model.archiveRoot))
+        case .trash: Text(projectRemovalText(prompt.copy, in: project, archive: nil))
         }
     }
 
-    private func save(_ copy: ProjectCopy) {
-        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    @ViewBuilder private func typingSheet(_ prompt: Prompt) -> some View {
+        let copy = prompt.copy
+        if prompt.kind == .rename {
+            FileBrowserNameSheet(title: "Rename “\(copy.name)”", message: "This renames the real folder on your Mac. Its history stays with it.", action: "Rename", name: copy.name) { name in
+                run("Renaming “\(copy.name)”…") { await model.rename(copy.url, to: name).map { Notice(text: "Renamed to “\($0.lastPathComponent)”") } }
+            }
+        } else {
+            let old = model.snapshots[copy.id]?.first?.note.map { ", replacing “\($0)”" } ?? ""
+            FileBrowserNameSheet(title: "Save a snapshot of “\(copy.name)”",
+                                 message: "A snapshot remembers how the folder looks now. If nothing changed since the last one, your note is added to that one\(old).",
+                                 action: "Save Snapshot", mustChange: false, field: "Note (optional)", canBeEmpty: true, name: "") { save(copy, note: $0) }
+        }
+    }
+
+    private func save(_ copy: ProjectCopy, note: String) {
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         run("Saving a snapshot of “\(copy.name)”…") {
             if await model.snapshotNow(copy.id, note: note.isEmpty ? nil : note) { return Notice(text: "Saved a snapshot of “\(copy.name)”") }
             guard model.problem == nil else { return nil }
@@ -251,7 +261,7 @@ private struct ProjectCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(copy.name).font(isCurrent ? .largeTitle.weight(.bold) : .title3.weight(.semibold)).lineLimit(1).truncationMode(.middle).help(copy.name)
                 Text((copy.url.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(copy.url.path)
+                    .font(.callout).foregroundStyle(.quiet).lineLimit(1).truncationMode(.middle).help(copy.url.path)
             }
             if isCurrent, !isMissing, let reason = projectReason(project) { Text(reason).fixedSize(horizontal: false, vertical: true) }
             if isCurrent, let newer = projectNewerThanPinned(project, missing: missing) { newerNotice(newer) }
@@ -266,7 +276,7 @@ private struct ProjectCard: View {
         }
         .contextMenu { if !isMissing { actions } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(copy.name), \(copy.status.title)")
+        .accessibilityLabel("\(copy.name), \(projectStatusTitle(copy, in: project))")
         .task(id: copy.id) { await model.loadSnapshots(copy.id) }
     }
 
@@ -285,7 +295,7 @@ private struct ProjectCard: View {
                     .foregroundStyle(.primary)
             }
         }
-        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        .font(.callout).foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true)
     }
 
     private func newerNotice(_ newer: ProjectCopy) -> some View {
@@ -293,26 +303,26 @@ private struct ProjectCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             Label("“\(name)” has a newer edit, \(projectAgo(newer.lastEdit ?? now, now: now)).", systemImage: "exclamationmark.circle")
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Make “\(newer.name)” current") { Task { await model.pin(newer.id, in: project.id) } }
+            Button("Make “\(newer.name)” Current") { Task { await model.pin(newer.id, in: project.id) } }
                 .lineLimit(1).truncationMode(.middle).disabled(isBusy).help(newer.url.path)
         }
         .padding(Theme.gap).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
+        .background(Theme.orange.opacity(0.12), in: .rect(cornerRadius: 8))
     }
 
     private var missingNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("FMS can't find this folder. It may have been renamed, moved or deleted, or its disk isn't connected.", systemImage: "questionmark.folder")
                 .fixedSize(horizontal: false, vertical: true)
-            Button(model.isScanning ? "Looking…" : "Look for it again") { Task { await model.rescan() } }.disabled(model.isScanning || isBusy)
+            Button(model.isScanning ? "Looking…" : "Look for It Again") { Task { await model.rescan() } }.disabled(model.isScanning || isBusy)
         }
     }
 
     @ViewBuilder private var main: some View {
         if copy.status == .archived {
-            Button("Move out of archive…", action: moveOut).disabled(isBusy)
+            Button("Move Out of Archive…", action: moveOut).disabled(isBusy)
         } else {
-            let open = Button("Open in editor") { model.openInEditor(copy.url) }
+            let open = Button(model.settings.openTitle) { model.openInEditor(copy.url) }
                 .disabled(isBusy)
                 .help(model.settings.editorPath == nil ? "Opens the folder in Finder until you choose an editor in Settings" : "Opens the folder in your editor")
             if isCurrent { open.buttonStyle(.borderedProminent).controlSize(.large) } else { open }
@@ -322,19 +332,19 @@ private struct ProjectCard: View {
     @ViewBuilder private var actions: some View {
         Button("Show in Finder") { model.revealInFinder(copy.url) }
         if copy.status == .archived {
-            Button("Move out of archive…", action: moveOut).disabled(isBusy)
+            Button("Move Out of Archive…", action: moveOut).disabled(isBusy)
         } else {
             Group {
-                Button("Save snapshot now…") { ask(.note) }
+                Button("Save Snapshot Now…") { ask(.note) }
                 if !isCurrent {
-                    Button("Make this the current copy") { Task { await model.pin(copy.id, in: project.id) } }
+                    Button("Make This the Current Copy") { Task { await model.pin(copy.id, in: project.id) } }
                 } else if project.pinnedCopyID == copy.id {
-                    Button("Go back to automatic") { Task { await model.pin(nil, in: project.id) } }
+                    Button("Go Back to Automatic") { Task { await model.pin(nil, in: project.id) } }
                 }
                 Divider()
                 Button("Rename…") { ask(.rename) }
                 Button("Duplicate", action: duplicate)
-                if project.copies.count > 1 { Button("Split into its own project", action: split) }
+                if project.copies.count > 1 { Button("Split into Its Own Project", action: split) }
                 Divider()
                 Button("Archive…") { ask(.archive) }
                 Button("Move to Trash…", role: .destructive) { ask(.trash) }

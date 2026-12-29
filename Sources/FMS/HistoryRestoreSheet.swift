@@ -7,6 +7,7 @@ struct HistoryRestoreSheet: View {
     @State var parent: URL
     let restore: (URL, String) -> Void
     @State private var name = ""
+    @FocusState private var focused: Bool
     @State private var isChoosing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -21,13 +22,13 @@ struct HistoryRestoreSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.padding) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Restore as a new folder").font(.title2.weight(.semibold))
-                Text("Makes a new folder with “\(copyName)” as it was on \(snapshot.date.formatted(date: .long, time: .shortened)). Your existing folders stay as they are.")
-                Text("Downloaded packages (such as node_modules), build output and git data aren't saved in snapshots, so they won't be in it.").font(.callout).foregroundStyle(.secondary)
+                Text("Restore as a new folder").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Makes a new folder with “\(copyName)” as it was on \(snapshot.date.formatted(date: .abbreviated, time: .shortened)). Your existing folders stay as they are.")
+                Text("Downloaded packages (such as node_modules), build output and git data aren't saved in snapshots, so they won't be in it.").font(.callout).foregroundStyle(.quiet)
             }
             .fixedSize(horizontal: false, vertical: true)
             Form {
-                TextField("Name", text: $name)
+                TextField("Name", text: $name).focused($focused)
                 LabeledContent("Where") {
                     HStack {
                         Text((parent.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(parent.path)
@@ -44,7 +45,7 @@ struct HistoryRestoreSheet: View {
             }
         }
         .padding(Theme.padding).frame(width: 460)
-        .onAppear { name = historyFreeName(for: copyName, isTaken: isTaken) }
+        .onAppear { name = historyFreeName(for: copyName, isTaken: isTaken); focused = true }
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { parent = url }
         }

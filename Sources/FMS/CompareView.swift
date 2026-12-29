@@ -18,10 +18,10 @@ struct CompareView: View {
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: Theme.gap) {
                     side("Compare", old) { chosen = $0 == new.id ? (new.id, old.id) : ($0, new.id) }
-                    Button("Swap the two copies", systemImage: "arrow.left.arrow.right") { chosen = (new.id, old.id) }
+                    Button("Swap the Two Copies", systemImage: "arrow.left.arrow.right") { if let pair { chosen = (pair.new.id, pair.old.id) } }
                         .labelStyle(.iconOnly).help("Swap the two copies").padding(.top, 20)
                     side("With", new) { chosen = $0 == old.id ? (new.id, old.id) : (old.id, $0) }
-                    Button("Compare again", systemImage: "arrow.clockwise") { refresh += 1 }
+                    Button("Compare Again", systemImage: "arrow.clockwise") { refresh += 1 }
                         .labelStyle(.iconOnly).help("Compare again").padding(.top, 20)
                 }
                 .padding(Theme.padding)
@@ -29,7 +29,7 @@ struct CompareView: View {
                 comparison(old, new)
                 Divider()
                 Text("Not compared: downloaded packages, build output, git data, and files that are only in iCloud.")
-                    .font(.caption).foregroundStyle(.secondary).padding(8)
+                    .font(.caption).foregroundStyle(.quiet).padding(8)
             }
             .onAppear { if chosen == nil { chosen = (old.id, new.id) } } // a background scan mustn't switch what is being read
         } else {
@@ -40,13 +40,13 @@ struct CompareView: View {
 
     private func side(_ title: String, _ copy: ProjectCopy, choose: @escaping @MainActor (ProjectCopy.ID) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.quiet)
             Picker(title, selection: Binding(get: { copy.id }, set: { choose($0) })) {
-                ForEach(project.copies) { Text("\(historyCopyLabel($0, among: project.copies)) (\($0.status.title))").tag($0.id) }
+                ForEach(project.copies) { Text(projectPickerLabel($0, in: project)).tag($0.id) }
             }
             .labelsHidden().help(copy.url.path)
             Text(copy.lastEdit.map { "Last edited \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "No edits found")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .font(.caption).foregroundStyle(.quiet).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
