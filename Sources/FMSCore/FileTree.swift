@@ -28,8 +28,14 @@ public struct FileTree: Sendable {
         self.entries = entries; self.resolve = resolve
     }
 
+    /// Throws if any part is unreadable: a comparison would otherwise call those files removed.
     public static func folder(_ root: URL) throws -> FileTree {
-        FileTree(entries: try walk(root), resolve: { root.appendingPathComponent($0) })
+        var blocked: String?
+        let entries = try walk(root) { blocked = blocked ?? $0 }
+        if let blocked {
+            throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: root.appendingPathComponent(blocked).path])
+        }
+        return FileTree(entries: entries, resolve: { root.appendingPathComponent($0) })
     }
 
     /// The user's own regular files under `root`, sorted by path. Symlinks are never followed,
@@ -42,7 +48,10 @@ public struct FileTree: Sendable {
                 try Task.checkCancellation()
                 let full = dir + "/" + name
                 var st = stat()
-                guard lstat(full, &st) == 0 else { continue }
+                guard lstat(full, &st) == 0 else {
+                    if errno != ENOENT { unreadable?(prefix + name) } // ENOENT: deleted while walking
+                    continue
+                }
                 if st.st_flags & 0x4000_0000 != 0 { continue } // SF_DATALESS
                 switch st.st_mode & S_IFMT {
                 case S_IFDIR:

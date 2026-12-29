@@ -28,3 +28,17 @@ func write(_ text: String, to path: String, in root: URL) throws {
 @Test func walkThrowsForMissingRoot() {
     #expect(throws: (any Error).self) { try FileTree.walk(URL(fileURLWithPath: "/nonexistent-fms")) }
 }
+
+@Test func lockedFoldersAreReportedNotSkipped() throws {
+    let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
+    try write("a", to: "locked/a.txt", in: root)
+    let locked = root.appendingPathComponent("locked").path
+    defer { chmod(locked, 0o755) }
+    for mode: mode_t in [0o000, 0o600] { // unlistable; listable but not enterable
+        chmod(locked, mode)
+        var reported: [String] = []
+        #expect(try FileTree.walk(root) { reported.append($0) }.isEmpty)
+        #expect(reported.count == 1 && reported[0].hasPrefix("locked")) // the folder or the file in it
+        #expect(throws: CocoaError.self) { try FileTree.folder(root) }
+    }
+}
