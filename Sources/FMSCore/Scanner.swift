@@ -78,14 +78,15 @@ public struct ProjectScanner: Sendable {
         return found
     }
 
-    public func inspect(_ folder: URL) throws -> DiscoveredFolder {
+    /// `git: false` leaves out the root commit, which takes far longer than the rest.
+    public func inspect(_ folder: URL, git: Bool = true) throws -> DiscoveredFolder {
         let files = try FileTree.walk(folder)
         return DiscoveredFolder(
             url: folder,
             lastEdit: files.lazy.map(\.modified).max(),
             fileCount: files.count,
             byteSize: files.reduce(0) { $0 + $1.size },
-            gitRootCommit: try rootCommit(folder),
+            gitRootCommit: git ? try rootCommit(folder) : nil,
             fingerprint: Set(files.map { "\($0.path)|\($0.size)" }))
     }
 

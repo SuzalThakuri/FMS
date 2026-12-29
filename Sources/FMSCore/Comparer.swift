@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Synchronization
 
 public struct GitCommit: Hashable, Sendable {
     public var hash: String
@@ -19,6 +21,13 @@ public enum ComparerError: LocalizedError {
         case .gitFailed(let status): "Git couldn't read this (exit code \(status))."
         }
     }
+}
+
+/// The state in which a copy was last found identical, so unchanged files needn't be read again.
+/// Never saved: each launch checks the bytes once.
+public final class IdenticalMemo: Sendable {
+    fileprivate let pairs = Mutex<[UUID: [SHA256Digest]]>([:])
+    public init() {}
 }
 
 public struct Comparer: Sendable {
@@ -55,11 +64,17 @@ public struct Comparer: Sendable {
         return changes.sorted { $0.path < $1.path }
     }
 
-    public func areIdentical(_ old: FileTree, _ new: FileTree) throws -> Bool {
+    /// With `memo`, reads no bytes if neither side was touched since this copy (`id`) was last found identical to `old`.
+    public func areIdentical(_ old: FileTree, _ new: FileTree, memo: IdenticalMemo? = nil, id: UUID = UUID()) throws -> Bool {
         guard old.notDownloaded.isEmpty, new.notDownloaded.isEmpty else { return false } // can't know
+        // Taken before any byte is read, so a write during the check makes the next one read again.
+        let stamps = [old.stamp, new.stamp].compactMap { $0 }
+        if stamps.count == 2, let memo, memo.pairs.withLock({ $0[id] }) == stamps { return true }
         // Cheap check first: no need to read any bytes if names or sizes already differ.
         func shape(_ t: FileTree) -> [String: Int64] { Dictionary(t.entries.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a }) }
-        return try shape(old) == shape(new) && compare(old, new).isEmpty
+        let same = try shape(old) == shape(new) && compare(old, new).isEmpty
+        memo?.pairs.withLock { $0[id] = same && stamps.count == 2 ? stamps : nil }
+        return same
     }
 
     /// Unified diff lines, or nil for binary files and files over 2 MB. A nil URL is an empty side.

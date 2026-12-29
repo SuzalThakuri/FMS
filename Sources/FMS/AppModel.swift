@@ -48,6 +48,7 @@ final class AppModel {
     /// Changed only by tests, to simulate slow or failing disks.
     @ObservationIgnored var actions: FileActions
     private let history: SnapshotStore
+    private let identicalMemo = IdenticalMemo()
     private var store: Store?
     private var watcher: FolderWatcher?
     private var memory: [RememberedCopy] = []
@@ -147,7 +148,7 @@ final class AppModel {
                             let copy = project.copies[c]
                             project.copies[c].status = copy.url.path.hasPrefix(archive) ? .archived : copy.status == .archived ? .older : copy.status
                         }
-                        return Self.markIdentical(project)
+                        return self.markIdentical(project)
                     }
                     return (grouped, known.memory)
                 }.value
@@ -212,13 +213,13 @@ final class AppModel {
         copy.status != .archived && copy.url.path.hasPrefix(home.path + "/")
     }
 
-    nonisolated private static func markIdentical(_ project: Project) -> Project {
+    nonisolated private func markIdentical(_ project: Project) -> Project {
         let project = CopyGrouper.classify(project, identical: [])
         guard let current = project.copies.first(where: { $0.status == .current }), project.copies.count > 1,
               let tree = try? FileTree.folder(current.url) else { return project }
         // An unreadable copy just isn't called identical.
         let same = project.copies.filter { copy in
-            copy.status == .older && ((try? Comparer().areIdentical(tree, .folder(copy.url))) ?? false)
+            copy.status == .older && ((try? Comparer().areIdentical(tree, .folder(copy.url), memo: identicalMemo, id: copy.id)) ?? false)
         }
         return CopyGrouper.classify(project, identical: Set(same.map(\.id)))
     }
@@ -247,14 +248,14 @@ final class AppModel {
         guard let project = project(containing: id), let copy = copy(id) else { return }
         let before = revision
         let updated: Project? = await Task.detached {
-            guard let folder = try? ProjectScanner().inspect(copy.url) else { return nil }
+            guard let folder = try? ProjectScanner().inspect(copy.url, git: false) else { return nil }
             var project = project
             for i in project.copies.indices where project.copies[i].id == id {
                 project.copies[i].lastEdit = folder.lastEdit
                 project.copies[i].fileCount = folder.fileCount
                 project.copies[i].byteSize = folder.byteSize
             }
-            return Self.markIdentical(project)
+            return self.markIdentical(project)
         }.value
         guard let updated else { return }
         guard revision == before, let i = projects.firstIndex(where: { $0.id == updated.id }) else { return await refresh(id) }
@@ -269,7 +270,10 @@ final class AppModel {
     func copy(_ id: ProjectCopy.ID) -> ProjectCopy? { projects.lazy.flatMap(\.copies).first { $0.id == id } }
     func project(containing id: ProjectCopy.ID) -> Project? { projects.first { $0.copies.contains { $0.id == id } } }
     /// The copy whose folder is exactly `url`, for badges in the file browser.
-    func copy(at url: URL) -> ProjectCopy? { projects.lazy.flatMap(\.copies).first { $0.url.path == url.path } }
+    func copy(at url: URL) -> ProjectCopy? {
+        let path = url.path // worked out once: this runs for every visible row
+        return projects.lazy.flatMap(\.copies).first { $0.url.path == path }
+    }
 
     // MARK: History
 
@@ -322,9 +326,12 @@ final class AppModel {
         do {
             let result = try await history.prune()
             historyNeedsAttention = result.needsAttention
+            historyBytes = result.usedBytes
             if result.removedSnapshots > 0 { for id in Array(snapshots.keys) { await loadSnapshots(id) } }
-        } catch { problem = error.localizedDescription }
-        historyBytes = await history.usage()
+        } catch {
+            problem = error.localizedDescription
+            historyBytes = await history.usage()
+        }
     }
 
     // MARK: Comparing
@@ -412,7 +419,7 @@ final class AppModel {
         projects = projects.map(Self.reclassify)
         revision += 1
         let current = projects, before = revision
-        let marked = await Task.detached { current.map(Self.markIdentical) }.value
+        let marked = await Task.detached { current.map(self.markIdentical) }.value
         if revision == before { projects = marked }
         await persistOrReport()
     }

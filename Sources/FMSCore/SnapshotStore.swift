@@ -37,6 +37,8 @@ public struct PruneResult: Hashable, Sendable {
     public var freedBytes: Int64 = 0
     /// History is still over the limit, and only protected snapshots are left.
     public var needsAttention = false
+    /// What the history takes up afterwards; see `SnapshotStore.usage`.
+    public var usedBytes: Int64 = 0
     public init() {}
 }
 
@@ -63,6 +65,8 @@ public actor SnapshotStore {
     private var prepared = false
     /// Newest first, per copy. Avoids re-decoding whole manifests for every listing.
     private var index: [UUID: [Snapshot]] = [:]
+    /// How many of the `manifests` use each blob, so `prune` only reads manifests that are new.
+    private var counted = (manifests: Set<String>(), references: [String: Int]())
 
     private var blobs: URL { root.appendingPathComponent("blobs") }
     private var manifests: URL { root.appendingPathComponent("snapshots") }
@@ -190,7 +194,7 @@ public actor SnapshotStore {
         }
         guard st.isFile else { return nil } // swapped for a link just before the clone
         // Clones inherit the "locked" flag, which would block renaming.
-        guard lchflags(destination, 0) == 0, chmod(destination, 0o600) == 0 else { throw failure("prepare", destination) }
+        guard st.st_flags == 0 || lchflags(destination, 0) == 0, chmod(destination, 0o600) == 0 else { throw failure("prepare", destination) }
         return st
     }
 
@@ -209,7 +213,7 @@ public actor SnapshotStore {
             hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<n]))
         }
         if sync, fsync(fd) != 0 { throw failure("save", path) }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize().map { String($0 >> 4, radix: 16) + String($0 & 15, radix: 16) }.joined()
     }
 
     // MARK: Reading
@@ -296,17 +300,23 @@ public actor SnapshotStore {
     public func prune(now: Date = Date()) throws -> PruneResult {
         try prepare()
         var result = PruneResult()
-        var references: [String: Int] = [:]
+        var (known, references) = counted
+        counted = ([], [:]) // put back at the end; if anything throws, the next run counts from scratch
+        var present: [String: Snapshot] = [:]
         var candidates: [Snapshot] = []
         for name in try contents(of: manifests) {
             guard let copyID = UUID(uuidString: name) else { continue }
             let list = try snapshots(for: copyID)
-            for snapshot in list {
-                try Task.checkCancellation()
-                try autoreleasepool { for hash in Set(try load(snapshot.id).files.map(\.hash)) { references[hash, default: 0] += 1 } }
-            }
+            for snapshot in list { present[try mark(snapshot)] = snapshot }
             candidates += list.dropFirst().filter { $0.note == nil }
         }
+        // One was changed or removed behind our back: count them all again.
+        if !known.isSubset(of: present.keys) { (known, references) = ([], [:]) }
+        for (mark, snapshot) in present where !known.contains(mark) {
+            try Task.checkCancellation()
+            try autoreleasepool { for hash in Set(try load(snapshot.id).files.map(\.hash)) { references[hash, default: 0] += 1 } }
+        }
+        known = Set(present.keys)
         for name in try contents(of: blobs) where Self.isHash(name) && references[name] == nil {
             result.freedBytes += try delete(blobs.appendingPathComponent(name))
         }
@@ -315,12 +325,13 @@ public actor SnapshotStore {
         func remove(_ snapshot: Snapshot) throws {
             try Task.checkCancellation()
             let hashes = Set(try load(snapshot.id).files.map(\.hash))
+            known.remove(try mark(snapshot))
             result.freedBytes += try delete(manifestURL(snapshot))
             index[snapshot.copyID]?.removeAll { $0.id == snapshot.id }
             result.removedSnapshots += 1
             for hash in hashes {
                 references[hash, default: 0] -= 1
-                if references[hash] == 0 { result.freedBytes += try delete(blobs.appendingPathComponent(hash)) }
+                if references[hash] == 0 { references[hash] = nil; result.freedBytes += try delete(blobs.appendingPathComponent(hash)) }
             }
         }
 
@@ -337,7 +348,16 @@ public actor SnapshotStore {
             used = usage()
         }
         result.needsAttention = used > limits.maxBytes
+        result.usedBytes = used
+        counted = (known, references)
         return result
+    }
+
+    /// Differs if the manifest was replaced or altered since.
+    private func mark(_ snapshot: Snapshot) throws -> String {
+        let path = manifestURL(snapshot).path
+        guard let st = lstatus(path) else { throw errno == ENOENT ? SnapshotError.notFound : failure("read", path) }
+        return "\(snapshot.id) \(st.st_ino) \(st.st_size) \(st.st_ctimespec.tv_sec).\(st.st_ctimespec.tv_nsec)"
     }
 
     private func delete(_ url: URL) throws -> Int64 {
