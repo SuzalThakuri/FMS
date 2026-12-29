@@ -246,7 +246,7 @@ public actor SnapshotStore {
     // MARK: Restoring
 
     /// Recreates a snapshot as the new folder `parent/named`. Built under a hidden name, so it only appears once complete.
-    // ponytail: a crash mid-restore leaves that hidden ".<name>.fms-restoring-…" folder behind; record it in the store if cleanup is wanted.
+    // ponytail: a crash mid-restore leaves that hidden ".fms-restoring-…" folder behind; record it in the store if cleanup is wanted.
     public func restore(_ snapshotID: UUID, into parent: URL, named name: String) throws -> URL {
         guard components(name).count == 1, Self.isSafe(name) else { throw SnapshotError.invalidName(name) }
         guard stat(following: parent.path)?.isFolder == true else { throw SnapshotError.notAFolder(parent.path) }
@@ -255,7 +255,7 @@ public actor SnapshotStore {
         let destination = parent.appendingPathComponent(name)
         guard lstatus(destination.path) == nil else { throw SnapshotError.destinationExists(destination.path) }
 
-        let staging = parent.appendingPathComponent(".\(name.prefix(40)).fms-restoring-\(UUID().uuidString)")
+        let staging = parent.appendingPathComponent(".fms-restoring-\(UUID().uuidString)")
         guard mkdir(staging.path, 0o755) == 0 else { throw failure("create", staging.path) }
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: staging) } } // only ever our own partial copy

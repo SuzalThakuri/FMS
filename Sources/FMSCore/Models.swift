@@ -94,6 +94,25 @@ public struct DiffLine: Hashable, Sendable {
     }
 }
 
+/// Tells an item apart from another one that took its path, or that has the same inode number
+/// because it is on another disk or the number was reused.
+public struct ItemIdentity: Codable, Hashable, Sendable {
+    public var inode: UInt64
+    /// Creation time in nanoseconds since 1970; survives renames and moves within a disk.
+    public var born: Int64?
+
+    init(inode: UInt64, born: Int64?) { self.inode = inode; self.born = born }
+
+    /// Nil if there is nothing at `url` or it can't be examined.
+    public init?(_ url: URL) {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return nil }
+        self.init(inode: st.st_ino, born: Int64(st.st_birthtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_birthtimespec.tv_nsec))
+    }
+
+    public func matches(_ other: ItemIdentity) -> Bool { inode == other.inode && (born == nil || other.born == nil || born == other.born) }
+}
+
 public struct FileOperation: Identifiable, Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case create, rename, move, duplicate, archive, trash }
     public var id: UUID
@@ -104,9 +123,11 @@ public struct FileOperation: Identifiable, Codable, Hashable, Sendable {
     public var destination: URL
     public var date: Date
     public var undone: Bool
-    public init(id: UUID = UUID(), kind: Kind, source: URL, destination: URL, date: Date = Date(), undone: Bool = false) {
+    /// The item where the action, or its undo, left it.
+    public var item: ItemIdentity?
+    public init(id: UUID = UUID(), kind: Kind, source: URL, destination: URL, date: Date = Date(), undone: Bool = false, item: ItemIdentity? = nil) {
         self.id = id; self.kind = kind; self.source = source; self.destination = destination
-        self.date = date; self.undone = undone
+        self.date = date; self.undone = undone; self.item = item
     }
 }
 

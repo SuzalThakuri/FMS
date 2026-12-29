@@ -16,6 +16,9 @@ public enum FileActionError: LocalizedError, Equatable {
     /// A failed copy left our own temporary folder behind.
     case leftover(URL, reason: String)
     case trashLocationUnknown(URL)
+    /// Something else has taken the place where the action left its item.
+    case replaced(URL)
+    case notEmpty(URL)
     case system(code: Int32, URL)
 
     public var errorDescription: String? {
@@ -26,6 +29,8 @@ public enum FileActionError: LocalizedError, Equatable {
         case .alreadyExists(let url): "There is already an item named \u{201C}\(url.lastPathComponent)\u{201D} in that place. Nothing was changed."
         case .protected(let url): "\u{201C}\(url.path)\u{201D} is protected because macOS or your account depends on it. Nothing was changed."
         case .intoItself(let url): "\u{201C}\(url.lastPathComponent)\u{201D} can't be moved into itself."
+        case .replaced(let url): "\u{201C}\(url.path)\u{201D} is now a different item from the one this action left there. Nothing was changed."
+        case .notEmpty(let url): "\u{201C}\(url.lastPathComponent)\u{201D} has had items added since it was created, so it wasn't removed."
         case .alreadyUndone: "This action has already been undone."
         case .unsupportedDisk(let url): "The disk holding \u{201C}\(url.path)\u{201D} can't guarantee that existing items won't be replaced, so nothing was changed."
         case .uncopyable(let url): "\u{201C}\(url.path)\u{201D} is a special system file that can't be copied. Nothing was changed."
@@ -68,7 +73,7 @@ public struct FileActions: Sendable {
         try folderChain(parent)
         let url = parent.appendingPathComponent(name, isDirectory: true)
         guard mkdir(url.path, 0o777) == 0 else { throw failure(errno, url) }
-        return FileOperation(kind: .create, source: url, destination: url)
+        return operation(.create, url, url)
     }
 
     public func rename(_ url: URL, to name: String) throws -> FileOperation {
@@ -78,35 +83,39 @@ public struct FileActions: Sendable {
         // Renaming to the same name "succeeds" in the kernel; a case-only change is a real rename.
         guard !name.utf8.elementsEqual(item.name.utf8) else { throw FileActionError.alreadyExists(target) }
         try renameExclusively(item.url, target)
-        return FileOperation(kind: .rename, source: url, destination: target)
+        return operation(.rename, url, target)
     }
 
     public func move(_ url: URL, into parent: URL) throws -> FileOperation {
         let item = try locate(url)
-        return FileOperation(kind: .move, source: url, destination: try relocate(item, into: parent, names: [item.name]))
+        return operation(.move, url, try relocate(item, into: parent, names: [item.name]))
     }
 
     public func duplicate(_ url: URL) throws -> FileOperation {
         let item = try locate(url)
         let temporary = try copyToTemporary(item, in: item.parent)
         let target = try discardingOnFailure(temporary) { try place(temporary, in: item.parent, names: copyNames(item), isDirectory: item.isDirectory) }
-        return FileOperation(kind: .duplicate, source: url, destination: target)
+        return operation(.duplicate, url, target)
     }
 
     public func archive(_ url: URL) throws -> FileOperation {
         let item = try locate(url)
         try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
-        return FileOperation(kind: .archive, source: url, destination: try relocate(item, into: archiveRoot, names: copyNames(item, from: 0)))
+        return operation(.archive, url, try relocate(item, into: archiveRoot, names: copyNames(item, from: 0)))
     }
 
     public func trash(_ url: URL) throws -> FileOperation {
-        FileOperation(kind: .trash, source: url, destination: try moveToTrash(try locate(url)))
+        operation(.trash, url, try moveToTrash(try locate(url)))
     }
 
     /// Reverses `op`. For create and duplicate, the returned `destination` is the item's place in the Trash.
     public func undo(_ op: FileOperation) throws -> FileOperation {
         guard !op.undone else { throw FileActionError.alreadyUndone }
         let item = try locate(op.destination, undoing: true)
+        if let left = op.item, let now = ItemIdentity(item.url), !left.matches(now) { throw FileActionError.replaced(op.destination) }
+        if op.kind == .create, try FileManager.default.contentsOfDirectory(atPath: item.url.path).contains(where: { !JunkRules.files.contains($0) }) {
+            throw FileActionError.notEmpty(op.destination)
+        }
         var result = op
         switch op.kind {
         case .create, .duplicate:
@@ -122,7 +131,12 @@ public struct FileActions: Sendable {
             }
         }
         result.undone = true
+        result.item = ItemIdentity([.create, .duplicate].contains(op.kind) ? result.destination : op.source)
         return result
+    }
+
+    private func operation(_ kind: FileOperation.Kind, _ source: URL, _ destination: URL) -> FileOperation {
+        FileOperation(kind: kind, source: source, destination: destination, item: ItemIdentity(destination))
     }
 
     // MARK: Checks
