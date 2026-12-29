@@ -14,20 +14,39 @@ public enum CopyGrouper {
         return result.range(of: onlyMarker, options: .regularExpression) == nil ? result : original
     }
 
-    private static func related(_ a: DiscoveredFolder, _ b: DiscoveredFolder, sameName: Bool) -> Bool {
-        if let commit = a.gitRootCommit, commit == b.gitRootCommit { return true }
-        let small = min(a.fingerprint.count, b.fingerprint.count)
-        let large = max(a.fingerprint.count, b.fingerprint.count)
-        let threshold = sameName ? 0.3 : 0.7
+    /// What two folders are compared by; the path set is computed once per folder.
+    private struct Signature {
+        let folder: DiscoveredFolder
+        let name: String
+        let paths: Set<String>
+        init(_ folder: DiscoveredFolder) {
+            self.folder = folder
+            name = normalizedName(folder.name)
+            // Fingerprints are "path|size", and a path may itself contain "|".
+            paths = Set(folder.fingerprint.map { String($0[..<($0.lastIndex(of: "|") ?? $0.endIndex)]) })
+        }
+    }
+
+    private static func related(_ a: Signature, _ b: Signature) -> Bool {
+        if let commit = a.folder.gitRootCommit, commit == b.folder.gitRootCommit { return true }
+        // Same name: paths only, so a copy whose files were all edited still matches.
+        if a.name == b.name { return overlap(a.paths, b.paths, atLeast: 0.3) }
+        guard min(a.folder.fingerprint.count, b.folder.fingerprint.count) >= 5 else { return false }
+        return overlap(a.folder.fingerprint, b.folder.fingerprint, atLeast: 0.7)
+    }
+
+    /// Jaccard similarity >= threshold.
+    private static func overlap(_ a: Set<String>, _ b: Set<String>, atLeast threshold: Double) -> Bool {
+        let small = min(a.count, b.count), large = max(a.count, b.count)
         // Jaccard can't exceed small/large, so most pairs never need the set intersection.
-        guard small >= (sameName ? 1 : 5), Double(small) >= threshold * Double(large) else { return false }
-        let shared = a.fingerprint.intersection(b.fingerprint).count
+        guard small > 0, Double(small) >= threshold * Double(large) else { return false }
+        let shared = a.intersection(b).count
         return Double(shared) / Double(small + large - shared) >= threshold
     }
 
     public static func group(_ found: [DiscoveredFolder], existing: [Project]) -> [Project] {
         let found = found.sorted { $0.url.path < $1.url.path }
-        let names = found.map { normalizedName($0.name) }
+        let signatures = found.map(Signature.init)
         var known: [String: (project: Int, copy: ProjectCopy)] = [:]
         for (p, project) in existing.enumerated() {
             for copy in project.copies { known[copy.url.path] = (p, copy) }
@@ -44,8 +63,14 @@ public enum CopyGrouper {
             while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
             return i
         }
+        // Folders already in one project stay together, however far they have diverged.
+        var member: [Int: Int] = [:] // existing project -> one of its free folders
+        for i in free {
+            guard let p = known[found[i].url.path]?.project else { continue }
+            if let first = member[p] { parent[top(i)] = top(first) } else { member[p] = i }
+        }
         for (n, i) in free.enumerated() {
-            for j in free[(n + 1)...] where top(i) != top(j) && related(found[i], found[j], sameName: names[i] == names[j]) {
+            for j in free[(n + 1)...] where top(i) != top(j) && related(signatures[i], signatures[j]) {
                 parent[top(j)] = top(i)
             }
         }
@@ -66,7 +91,7 @@ public enum CopyGrouper {
         }
         // A new cluster may belong with a hand-placed or archived copy.
         for (c, members) in clusters.enumerated() where target[c] == nil {
-            if let f = fixed.first(where: { f in members.contains { related(found[$0], found[f], sameName: names[$0] == names[f]) } }) {
+            if let f = fixed.first(where: { f in members.contains { related(signatures[$0], signatures[f]) } }) {
                 target[c] = known[found[f].url.path]!.project
             }
         }

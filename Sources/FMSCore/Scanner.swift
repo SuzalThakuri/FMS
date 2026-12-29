@@ -16,27 +16,53 @@ public struct ProjectScanner: Sendable {
         var found: [DiscoveredFolder] = []
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
-        func visit(_ dir: URL, _ names: [String], isRoot: Bool) throws {
+        /// The folders inside `dir` that a scan may enter.
+        func subfolders(of dir: URL, _ names: [String], isRoot: Bool) throws -> [URL] {
             let systemLevel = isRoot || dir.path == home
-            var children: [(url: URL, key: String)] = []
-            for name in names.sorted() {
+            return try names.sorted().compactMap { name in
                 try Task.checkCancellation()
-                if name.hasPrefix(".") || JunkRules.directories.contains(name) { continue }
-                if systemLevel && (name == "Library" || name == "Applications") { continue }
+                if name.hasPrefix(".") || JunkRules.directories.contains(name) { return nil }
+                if systemLevel && (name == "Library" || name == "Applications") { return nil }
                 let url = dir.appendingPathComponent(name, isDirectory: true)
                 var st = stat()
-                guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { continue }
-                if st.st_flags & (0x4000_0000 | UInt32(UF_HIDDEN)) != 0 { continue } // SF_DATALESS or hidden
+                guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
+                if st.st_flags & (0x4000_0000 | UInt32(UF_HIDDEN)) != 0 { return nil } // SF_DATALESS or hidden
                 if !url.pathExtension.isEmpty,
-                   (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { continue }
-                children.append((url, CopyGrouper.normalizedName(name)))
+                   (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { return nil }
+                return url
             }
+        }
+
+        func list(_ dir: URL) -> [String]? { try? FileManager.default.contentsOfDirectory(atPath: dir.path) }
+
+        func isMarked(_ names: [String]) -> Bool {
+            names.contains { Self.markers.contains($0) || $0.hasSuffix(".xcodeproj") }
+        }
+
+        // Remembered so nested sibling matches don't search the same tree again at every level.
+        var holds: [String: Bool] = [:]
+        func holdsMarkedProject(_ dir: URL, _ names: [String]) throws -> Bool {
+            if let known = holds[dir.path] { return known }
+            let result = try subfolders(of: dir, names, isRoot: false).contains { url in
+                guard let inside = list(url) else { return false }
+                return try isMarked(inside) || holdsMarkedProject(url, inside)
+            }
+            holds[dir.path] = result
+            return result
+        }
+
+        func visit(_ dir: URL, _ names: [String], isRoot: Bool) throws {
+            let children = try subfolders(of: dir, names, isRoot: isRoot)
+                .map { (url: $0, key: CopyGrouper.normalizedName($0.lastPathComponent)) }
             let siblings = Dictionary(children.map { ($0.key, 1) }, uniquingKeysWith: +)
             for (url, key) in children {
                 try Task.checkCancellation()
-                guard let inside = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { continue }
-                let isProject = !(isRoot && Self.containers.contains(url.lastPathComponent))
-                    && (siblings[key]! > 1 || inside.contains { Self.markers.contains($0) || $0.hasSuffix(".xcodeproj") })
+                guard let inside = list(url) else { continue }
+                var isProject = false
+                if !(isRoot && Self.containers.contains(url.lastPathComponent)) {
+                    // A sibling's name alone doesn't make a project out of a folder that holds some.
+                    isProject = try isMarked(inside) || (siblings[key]! > 1 && !holdsMarkedProject(url, inside))
+                }
                 if isProject {
                     do { found.append(try inspect(url)) }
                     catch let e as CancellationError { throw e }
@@ -71,6 +97,11 @@ public struct ProjectScanner: Sendable {
         git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         git.arguments = ["--git-dir=" + gitDir, "-c", "core.fsmonitor=false",
                          "rev-list", "--max-parents=0", "--timestamp", "HEAD"]
+        // Scanned repos are untrusted: no inherited or user-level git settings, no network, no writes.
+        var environment = ["GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                           "GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0"]
+        for key in ["TMPDIR", "DEVELOPER_DIR"] { environment[key] = ProcessInfo.processInfo.environment[key] }
+        git.environment = environment
         let out = Pipe()
         git.standardOutput = out
         git.standardError = FileHandle.nullDevice

@@ -92,3 +92,16 @@ private func git(_ args: [String], in folder: URL) throws {
     #expect(projects.count == 1)
     #expect(projects[0].copies.first { $0.status == .current }?.name == "shop")
 }
+
+@Test func siblingNamedContainersListInnerProjects() async throws {
+    let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
+    try write("{}", to: "Projects/shop/package.json", in: root)
+    try write("{}", to: "Projects-old/clients/deep/blog/package.json", in: root)
+    try write("n", to: "Projects/notes/n.txt", in: root)
+    try write("a", to: "Art/a.txt", in: root) // no marked projects below: the folders are the projects
+    try write("x", to: "Art copy/node_modules/dep/package.json", in: root)
+
+    let found = try await ProjectScanner().discover(in: root, progress: nil)
+    let paths = found.map { String($0.url.path.dropFirst(root.path.count + 1)) }.sorted()
+    #expect(paths == ["Art", "Art copy", "Projects-old/clients/deep/blog", "Projects/shop"])
+}
