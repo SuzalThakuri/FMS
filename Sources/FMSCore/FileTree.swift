@@ -1,0 +1,62 @@
+import Foundation
+
+/// Names that are never the user's own work: skipped for dates, history and comparison.
+public enum JunkRules {
+    public static let directories: Set<String> = [
+        "node_modules", ".git", ".build", "build", "dist", "out", "target", "DerivedData", ".next", ".nuxt",
+        ".turbo", ".cache", ".parcel-cache", ".wrangler", ".venv", "venv", "__pycache__", ".pytest_cache",
+        ".mypy_cache", ".gradle", ".svelte-kit", "Pods", "coverage", ".Trash",
+    ]
+    public static let files: Set<String> = [".DS_Store", ".localized", "Icon\r"]
+}
+
+public struct FileEntry: Codable, Hashable, Sendable {
+    public var path: String // relative, "/"-separated
+    public var size: Int64
+    public var modified: Date
+    public var hash: String? // SHA-256 hex, when known
+    public init(path: String, size: Int64, modified: Date, hash: String? = nil) {
+        self.path = path; self.size = size; self.modified = modified; self.hash = hash
+    }
+}
+
+/// A set of files plus a way to reach their bytes: a live folder or a saved snapshot.
+public struct FileTree: Sendable {
+    public var entries: [FileEntry]
+    public var resolve: @Sendable (String) -> URL?
+    public init(entries: [FileEntry], resolve: @escaping @Sendable (String) -> URL?) {
+        self.entries = entries; self.resolve = resolve
+    }
+
+    public static func folder(_ root: URL) throws -> FileTree {
+        FileTree(entries: try walk(root), resolve: { root.appendingPathComponent($0) })
+    }
+
+    /// The user's own regular files under `root`, sorted by path. Symlinks are never followed,
+    /// and iCloud files that aren't downloaded are skipped so reading them can't trigger a download.
+    /// Throws if `root` is unreadable; unreadable subfolders are reported via `unreadable`.
+    public static func walk(_ root: URL, unreadable: ((String) -> Void)? = nil) throws -> [FileEntry] {
+        var result: [FileEntry] = []
+        func visit(_ dir: String, _ prefix: String) throws {
+            for name in try FileManager.default.contentsOfDirectory(atPath: dir) {
+                try Task.checkCancellation()
+                let full = dir + "/" + name
+                var st = stat()
+                guard lstat(full, &st) == 0 else { continue }
+                if st.st_flags & 0x4000_0000 != 0 { continue } // SF_DATALESS
+                switch st.st_mode & S_IFMT {
+                case S_IFDIR:
+                    if JunkRules.directories.contains(name) { continue }
+                    do { try visit(full, prefix + name + "/") } catch let e as CancellationError { throw e } catch { unreadable?(prefix + name) }
+                case S_IFREG:
+                    if JunkRules.files.contains(name) { continue }
+                    let t = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+                    result.append(FileEntry(path: prefix + name, size: st.st_size, modified: Date(timeIntervalSince1970: t)))
+                default: continue
+                }
+            }
+        }
+        try visit(root.path, "")
+        return result.sorted { $0.path < $1.path }
+    }
+}
