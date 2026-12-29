@@ -3,11 +3,18 @@ import SwiftUI
 
 @main
 struct FMSApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        // Not tied to a window: closing one must not cancel a scan, and the menu bar works without one.
+        Task { await model.start() }
+    }
 
     var body: some Scene {
         Window("FMS", id: "main") {
-            RootView().environment(model).task { await model.start() }
+            RootView().environment(model)
         }
         .defaultSize(width: 1180, height: 760)
         Settings { SettingsView().environment(model) }

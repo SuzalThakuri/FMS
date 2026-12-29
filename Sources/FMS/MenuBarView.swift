@@ -8,9 +8,6 @@ struct MenuBarView: View {
     @State private var result: String?
 
     var body: some View {
-        // The window may never have opened in this launch, and menus don't reliably run onAppear.
-        // start() does nothing the second time.
-        let _ = Task { await model.start() }
         Button("Open FMS", action: open)
         Divider()
         if !model.isReady {

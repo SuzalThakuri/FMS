@@ -83,11 +83,12 @@ final class AppModel {
             problem = error.localizedDescription
             return
         }
-        guard settings.onboarded else { return } // scanning earlier would trigger a burst of permission prompts
-        await rescan()
+        if settings.onboarded { await rescan() } // scanning earlier would trigger a burst of permission prompts
         Task { [weak self] in
             // Notices folders added, renamed or removed in Finder.
-            while (try? await Task.sleep(for: .seconds(3600))) != nil { await self?.rescan() }
+            while (try? await Task.sleep(for: .seconds(3600))) != nil {
+                if self?.settings.onboarded == true { await self?.rescan() }
+            }
         }
     }
 
