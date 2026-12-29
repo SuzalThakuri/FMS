@@ -188,7 +188,7 @@ struct FileBrowserView: View {
     @ViewBuilder private func nameSheet(_ request: Naming) -> some View {
         switch request {
         case .newFolder:
-            FileBrowserNameSheet(title: "New folder in “\(title)”", action: "Create", name: "New folder") { name in
+            FileBrowserNameSheet(title: "New folder in “\(title)”", action: "Create", mustChange: false, name: "New folder") { name in
                 act(on: [folder]) { await model.createFolder(in: $0, named: name) }
             }
         case .rename(let item):
@@ -200,22 +200,24 @@ struct FileBrowserView: View {
 
     // MARK: Actions menu, toolbar and shortcuts
 
-    @ViewBuilder private func menu(for items: [FileBrowserItem]) -> some View {
+    /// `current` is asked again when an action is chosen. SwiftUI can keep an old version of a button's action,
+    /// and a captured list would then act on what used to be selected.
+    @ViewBuilder private func menu(for items: [FileBrowserItem], current: @escaping () -> [FileBrowserItem]) -> some View {
         let busy = model.isWorking || items.isEmpty, single = items.count == 1 ? items[0] : nil
         if !items.isEmpty {
-            Button("Open") { open(items) }.disabled(!canOpen(items))
-            if let single, !single.isLink { Button("Open in Editor") { model.openInEditor(single.url) } }
-            if let single { Button("Show in Finder") { model.revealInFinder(single.url) } }
+            Button("Open") { open(current()) }.disabled(!canOpen(items))
+            if let single, !single.isLink { Button("Open in Editor") { one(current()) { model.openInEditor($0.url) } } }
+            if single != nil { Button("Show in Finder") { one(current()) { model.revealInFinder($0.url) } } }
             if let single, let copy = model.copy(at: single.url), let project = model.project(containing: copy.id) {
                 Button("Show Project “\(project.name)”") { model.selection = .project(project.id) }
             }
             Divider()
-            if let single { Button("Rename…") { naming = .rename(single) }.disabled(busy) }
-            Button("Duplicate") { duplicate(items) }.disabled(busy)
-            Button("Move to…") { chooseDestination(for: items) }.disabled(busy)
+            if single != nil { Button("Rename…") { one(current()) { naming = .rename($0) } }.disabled(busy) }
+            Button("Duplicate") { change(current(), duplicate) }.disabled(busy)
+            Button("Move to…") { change(current(), chooseDestination) }.disabled(busy)
             Divider()
-            Button("Archive…") { confirming = Confirmation(items: items, isTrash: false) }.disabled(busy || isInArchive)
-            Button("Move to Trash…", role: .destructive) { confirming = Confirmation(items: items, isTrash: true) }.disabled(busy)
+            Button("Archive…") { change(current()) { confirming = Confirmation(items: $0, isTrash: false) } }.disabled(busy || isInArchive)
+            Button("Move to Trash…", role: .destructive) { change(current()) { confirming = Confirmation(items: $0, isTrash: true) } }.disabled(busy)
             Divider()
         }
         Button("New Folder…") { naming = .newFolder }.disabled(model.isWorking || failure != nil)
@@ -223,6 +225,9 @@ struct FileBrowserView: View {
     }
 
     private var isInArchive: Bool { folder.path == model.archiveRoot.path }
+
+    private func one(_ items: [FileBrowserItem], _ action: (FileBrowserItem) -> Void) { if items.count == 1 { action(items[0]) } }
+    private func change(_ items: [FileBrowserItem], _ action: ([FileBrowserItem]) -> Void) { if !items.isEmpty, !model.isWorking { action(items) } }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -233,7 +238,7 @@ struct FileBrowserView: View {
         ToolbarItemGroup {
             Button("New Folder", systemImage: "folder.badge.plus") { naming = .newFolder }
                 .disabled(model.isWorking || failure != nil).help("New folder (⇧⌘N)")
-            Menu("Actions", systemImage: "ellipsis.circle") { menu(for: selected) }.help("Actions for the selected items")
+            Menu("Actions", systemImage: "ellipsis.circle") { menu(for: selected) { selected } }.help("Actions for the selected items")
         }
     }
 
@@ -248,15 +253,16 @@ struct FileBrowserView: View {
             Button("Show Hidden Files") { showHidden.toggle() }.keyboardShortcut(".", modifiers: [.command, .shift])
             Button("New Folder") { naming = .newFolder }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.isWorking || failure != nil)
             Group {
-                Button("Open") { open(items) }.keyboardShortcut("o").disabled(none)
-                Button("Open") { open(items) }.keyboardShortcut(.downArrow).disabled(none)
-                Button("Open in Editor") { model.openInEditor(items[0].url) }.keyboardShortcut("e").disabled(none || notSingle || items[0].isLink)
-                Button("Show in Finder") { model.revealInFinder(items[0].url) }.keyboardShortcut("r").disabled(none || notSingle)
-                Button("Rename") { naming = .rename(items[0]) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(busy || notSingle)
-                Button("Duplicate") { duplicate(items) }.keyboardShortcut("d").disabled(busy)
-                Button("Move to") { chooseDestination(for: items) }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(busy)
-                Button("Archive") { confirming = Confirmation(items: items, isTrash: false) }.keyboardShortcut("a", modifiers: [.command, .control]).disabled(busy || isInArchive)
-                Button("Move to Trash") { confirming = Confirmation(items: items, isTrash: true) }.keyboardShortcut(.delete).disabled(busy)
+                // `selected` is read when the key is pressed, never captured: see `menu`.
+                Button("Open") { open(selected) }.keyboardShortcut("o").disabled(none)
+                Button("Open") { open(selected) }.keyboardShortcut(.downArrow).disabled(none)
+                Button("Open in Editor") { one(selected) { if !$0.isLink { model.openInEditor($0.url) } } }.keyboardShortcut("e").disabled(none || notSingle)
+                Button("Show in Finder") { one(selected) { model.revealInFinder($0.url) } }.keyboardShortcut("r").disabled(none || notSingle)
+                Button("Rename") { one(selected) { naming = .rename($0) } }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(busy || notSingle)
+                Button("Duplicate") { change(selected, duplicate) }.keyboardShortcut("d").disabled(busy)
+                Button("Move to") { change(selected, chooseDestination) }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(busy)
+                Button("Archive") { change(selected) { confirming = Confirmation(items: $0, isTrash: false) } }.keyboardShortcut("a", modifiers: [.command, .control]).disabled(busy || isInArchive)
+                Button("Move to Trash") { change(selected) { confirming = Confirmation(items: $0, isTrash: true) } }.keyboardShortcut(.delete).disabled(busy)
             }
         }
         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
@@ -309,7 +315,7 @@ struct FileBrowserView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
-            .contextMenu { menu(for: []) }
+            .contextMenu { menu(for: []) { [] } }
             .dropDestination(for: URL.self) { urls, _ in drop(urls, into: folder) }
         } else {
             table
@@ -320,7 +326,7 @@ struct FileBrowserView: View {
         FileBrowserTable(model: model, rows: rows, selection: $selection, sort: $sort) { drop($0, into: $1) }
         .equatable()
         .id(rows.tableID)
-        .contextMenu(forSelectionType: FileBrowserItem.ID.self) { menu(for: items($0)) } primaryAction: { open(items($0)) }
+        .contextMenu(forSelectionType: FileBrowserItem.ID.self) { ids in menu(for: items(ids)) { items(ids) } } primaryAction: { open(items($0)) }
         .onKeyPress(.return) { open(selected); return .handled }
     }
 
@@ -370,7 +376,7 @@ struct FileBrowserView: View {
     }
 }
 
-/// Compared by its rows, so selecting an item doesn't make SwiftUI go through thousands of them again.
+/// Compared by rows and selection, so unrelated changes don't make SwiftUI go through thousands of rows again.
 private struct FileBrowserTable: View, @preconcurrency Equatable {
     let model: AppModel
     let rows: FileBrowserRows
@@ -378,7 +384,7 @@ private struct FileBrowserTable: View, @preconcurrency Equatable {
     @Binding var sort: [FileBrowserSort]
     let drop: ([URL], URL) -> Bool
 
-    static func == (a: Self, b: Self) -> Bool { a.rows.id == b.rows.id }
+    static func == (a: Self, b: Self) -> Bool { a.rows.id == b.rows.id && a.selection == b.selection }
 
     var body: some View {
         Table(of: FileBrowserItem.self, selection: $selection, sortOrder: $sort) {

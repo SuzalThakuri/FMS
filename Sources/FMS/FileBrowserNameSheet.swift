@@ -5,6 +5,8 @@ struct FileBrowserNameSheet: View {
     let title: String
     var message = ""
     let action: String
+    /// A rename needs a different name; a suggested name for something new is fine as it is.
+    var mustChange = true
     @State var name: String
     let submit: (String) -> Void
     @State private var original: String?
@@ -21,7 +23,7 @@ struct FileBrowserNameSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(action) { dismiss(); submit(name) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(name.allSatisfy(\.isWhitespace) || name == original)
+                    .disabled(name.allSatisfy(\.isWhitespace) || (mustChange && name == original))
             }
         }
         .padding(Theme.padding)
