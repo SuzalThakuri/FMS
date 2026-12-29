@@ -11,7 +11,7 @@ struct MenuBarView: View {
         Button("Open FMS", action: open)
         Divider()
         if !model.isReady {
-            Text("Starting…")
+            Text(model.startProblem == nil ? "Starting…" : "FMS couldn't open its data")
         } else if !model.settings.onboarded {
             Text("Open FMS to finish setting up")
         } else {

@@ -70,3 +70,14 @@ private func modelWithShop() async throws -> (AppModel, URL) {
     await second.rescan()
     #expect(second.projects.count == 1 && second.problem == nil)
 }
+
+@MainActor @Test func startCanBeTriedAgainAfterAFailure() async throws {
+    let home = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: home) }
+    try write("not a database, but long enough to be read as one", to: "Library/Application Support/FMS/fms.sqlite", in: home)
+    let model = AppModel(testHome: home)
+    await model.start()
+    #expect(model.startProblem != nil && !model.isReady)
+    try FileManager.default.removeItem(at: home.appendingPathComponent("Library/Application Support/FMS/fms.sqlite"))
+    await model.start()
+    #expect(model.startProblem == nil && model.problem == nil && model.isReady)
+}

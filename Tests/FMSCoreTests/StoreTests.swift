@@ -13,7 +13,8 @@ import Testing
     }
 
     @Test func projectsSurviveReopenInOrder() async throws {
-        let url = try makeTempFolder().appendingPathComponent("fms.sqlite")
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("fms.sqlite")
         let saved = [project("Zed"), project("Alpha")]
         try await Store(url: url).save(saved)
         let loaded = try await Store(url: url).projects()
@@ -21,7 +22,8 @@ import Testing
     }
 
     @Test func failedSaveKeepsPreviousData() async throws {
-        let store = try Store(url: try makeTempFolder().appendingPathComponent("db"))
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try Store(url: folder.appendingPathComponent("db"))
         let old = [project("Old")]
         try await store.save(old)
         let id = UUID()
@@ -34,7 +36,8 @@ import Testing
     }
 
     @Test func operationsUpsertNewestFirst() async throws {
-        let store = try Store(url: try makeTempFolder().appendingPathComponent("db"))
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try Store(url: folder.appendingPathComponent("db"))
         let a = URL(fileURLWithPath: "/tmp/a"), b = URL(fileURLWithPath: "/tmp/b")
         var first = FileOperation(kind: .rename, source: a, destination: b, date: Date(timeIntervalSince1970: 1.5))
         let second = FileOperation(kind: .trash, source: b, destination: a, date: Date(timeIntervalSince1970: 2.5))
@@ -48,7 +51,8 @@ import Testing
     }
 
     @Test func settings() async throws {
-        let store = try Store(url: try makeTempFolder().appendingPathComponent("db"))
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try Store(url: folder.appendingPathComponent("db"))
         #expect(try await store.setting("k") == nil)
         try await store.setSetting("k", Data([1, 2]))
         try await store.setSetting("k", Data([3]))
@@ -60,7 +64,8 @@ import Testing
     }
 
     @Test func corruptDatabaseThrowsAndIsLeftAlone() throws {
-        let url = try makeTempFolder().appendingPathComponent("db")
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("db")
         let junk = Data(String(repeating: "not a database ", count: 500).utf8)
         try junk.write(to: url)
         #expect(throws: StoreError.self) { try Store(url: url) }
@@ -68,7 +73,8 @@ import Testing
     }
 
     @Test func newerVersionIsRefused() throws {
-        let url = try makeTempFolder().appendingPathComponent("db")
+        let folder = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("db")
         var db: OpaquePointer?
         #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
         #expect(sqlite3_exec(db, "PRAGMA user_version = 99", nil, nil, nil) == SQLITE_OK)

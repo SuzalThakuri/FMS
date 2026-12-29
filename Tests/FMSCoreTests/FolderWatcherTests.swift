@@ -35,7 +35,7 @@ private final class Log: @unchecked Sendable {
     private func settle() async throws { try await Task.sleep(for: .seconds(quiet + 1)) }
 
     @Test func firesOnceAfterQuietWithTheCallersURL() async throws {
-        let root = try makeTempFolder()
+        let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
         let shop = try folder(root, "Shop"), other = try folder(root, "Shop 2")
         // The /var alias of a /private/var temp folder.
         let alias = URL(fileURLWithPath: shop.path.replacingOccurrences(of: "/private/var/", with: "/var/"))
@@ -55,7 +55,8 @@ private final class Log: @unchecked Sendable {
     }
 
     @Test func ignoresJunk() async throws {
-        let shop = try folder(try makeTempFolder(), "Shop")
+        let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
+        let shop = try folder(root, "Shop")
         let log = Log()
         let watcher = FolderWatcher(quietPeriod: quiet) { log.add($0) }
         defer { watcher.stop() }
@@ -71,7 +72,7 @@ private final class Log: @unchecked Sendable {
     }
 
     @Test func rewatchKeepsPendingTimersAndDropsRemovedFolders() async throws {
-        let root = try makeTempFolder()
+        let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
         let a = try folder(root, "A"), b = try folder(root, "B"), c = try folder(root, "C")
         let log = Log()
         let watcher = FolderWatcher(quietPeriod: 3) { log.add($0) }
@@ -90,7 +91,8 @@ private final class Log: @unchecked Sendable {
     }
 
     @Test func nothingFiresAfterStopOrRelease() async throws {
-        let shop = try folder(try makeTempFolder(), "Shop")
+        let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
+        let shop = try folder(root, "Shop")
         let log = Log()
         let stopped = FolderWatcher(quietPeriod: quiet) { log.add($0) }
         stopped.watch([shop])
@@ -106,7 +108,8 @@ private final class Log: @unchecked Sendable {
     }
 
     @Test func stopFromInsideTheCallback() async throws {
-        let shop = try folder(try makeTempFolder(), "Shop")
+        let root = try makeTempFolder(); defer { try? FileManager.default.removeItem(at: root) }
+        let shop = try folder(root, "Shop")
         let log = Log()
         final class Box: @unchecked Sendable { var watcher: FolderWatcher? }
         let box = Box()

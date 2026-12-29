@@ -29,6 +29,8 @@ final class AppModel {
     /// Why a copy's latest automatic snapshot failed.
     private(set) var copyProblems: [ProjectCopy.ID: String] = [:]
     private(set) var isReady = false
+    /// Why FMS couldn't open its own data. `start` can be called again.
+    private(set) var startProblem: String?
     private(set) var isScanning = false
     private(set) var foundSoFar = 0
     private(set) var isWorking = false
@@ -96,8 +98,10 @@ final class AppModel {
             }
             await history.updateLimits(settings.limits)
             isReady = true
+            if startProblem != nil { startProblem = nil; problem = nil }
         } catch {
-            problem = error.localizedDescription
+            startProblem = error.localizedDescription
+            problem = startProblem
             return
         }
         if settings.onboarded { await rescan() } // scanning earlier would trigger a burst of permission prompts

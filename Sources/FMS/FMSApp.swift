@@ -28,7 +28,15 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if model.isReady && !model.settings.onboarded {
+            if let reason = model.startProblem {
+                ContentUnavailableView {
+                    Label("FMS couldn't open its data", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("\(reason)\n\nYour own folders are untouched, and FMS hasn't changed its saved data.")
+                } actions: {
+                    Button("Try Again") { Task { await model.start() } }.buttonStyle(.borderedProminent)
+                }
+            } else if model.isReady && !model.settings.onboarded {
                 OnboardingView()
             } else {
                 NavigationSplitView {
@@ -43,7 +51,7 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 820, minHeight: 520)
-        .alert("Something went wrong", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
+        .alert("Something went wrong", isPresented: Binding(get: { model.problem != nil && model.startProblem == nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") {}
         } message: { Text(model.problem ?? "") }
     }

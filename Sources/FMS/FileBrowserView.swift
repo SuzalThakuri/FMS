@@ -188,7 +188,7 @@ struct FileBrowserView: View {
     @ViewBuilder private func nameSheet(_ request: Naming) -> some View {
         switch request {
         case .newFolder:
-            FileBrowserNameSheet(title: "New folder in “\(title)”", action: "Create", mustChange: false, name: "New folder") { name in
+            FileBrowserNameSheet(title: "New folder in “\(title)”", action: "Create", mustChange: false, name: "New Folder") { name in
                 act(on: [folder]) { await model.createFolder(in: $0, named: name) }
             }
         case .rename(let item):
@@ -206,7 +206,7 @@ struct FileBrowserView: View {
         let busy = model.isWorking || items.isEmpty, single = items.count == 1 ? items[0] : nil
         if !items.isEmpty {
             Button("Open") { open(current()) }.disabled(!canOpen(items))
-            if let single, !single.isLink { Button("Open in Editor") { one(current()) { model.openInEditor($0.url) } } }
+            if let single, !single.isLink { Button(model.settings.openTitle) { one(current()) { model.openInEditor($0.url) } } }
             if single != nil { Button("Show in Finder") { one(current()) { model.revealInFinder($0.url) } } }
             if let single, let copy = model.copy(at: single.url), let project = model.project(containing: copy.id) {
                 Button("Show Project “\(project.name)”") { model.selection = .project(project.id) }
@@ -256,7 +256,7 @@ struct FileBrowserView: View {
                 // `selected` is read when the key is pressed, never captured: see `menu`.
                 Button("Open") { open(selected) }.keyboardShortcut("o").disabled(none)
                 Button("Open") { open(selected) }.keyboardShortcut(.downArrow).disabled(none)
-                Button("Open in Editor") { one(selected) { if !$0.isLink { model.openInEditor($0.url) } } }.keyboardShortcut("e").disabled(none || notSingle)
+                Button(model.settings.openTitle) { one(selected) { if !$0.isLink { model.openInEditor($0.url) } } }.keyboardShortcut("e").disabled(none || notSingle)
                 Button("Show in Finder") { one(selected) { model.revealInFinder($0.url) } }.keyboardShortcut("r").disabled(none || notSingle)
                 Button("Rename") { one(selected) { naming = .rename($0) } }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(busy || notSingle)
                 Button("Duplicate") { change(selected, duplicate) }.keyboardShortcut("d").disabled(busy)
@@ -371,7 +371,7 @@ struct FileBrowserView: View {
             if model.isWorking { ProgressView().controlSize(.mini); Text("Working…") }
             Toggle("Show hidden files", isOn: $showHidden).toggleStyle(.checkbox).controlSize(.small)
         }
-        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        .font(.caption).foregroundStyle(.quiet).monospacedDigit()
         .padding(.horizontal, Theme.gap).frame(height: 28)
     }
 }
@@ -391,14 +391,14 @@ private struct FileBrowserTable: View, @preconcurrency Equatable {
             TableColumn("Name", sortUsing: FileBrowserSort(column: .name)) { FileBrowserNameCell(item: $0, drop: drop).equatable() }.width(min: 180, ideal: 240)
             TableColumn("Status") { FileBrowserStatusCell(model: model, url: $0.url) }.width(min: 90, ideal: 100)
             TableColumn("Date Modified", sortUsing: FileBrowserSort(column: .modified)) { item in
-                Text(item.modified?.formatted(date: .abbreviated, time: .shortened) ?? "–").foregroundStyle(.secondary)
+                Text(item.modified?.formatted(date: .abbreviated, time: .shortened) ?? "–").foregroundStyle(.quiet)
             }
             .width(min: 110, ideal: 150)
             TableColumn("Size", sortUsing: FileBrowserSort(column: .size)) { item in
-                Text(item.size.map(formatted(bytes:)) ?? "–").foregroundStyle(.secondary).monospacedDigit()
+                Text(item.size.map(formatted(bytes:)) ?? "–").foregroundStyle(.quiet).monospacedDigit()
             }
             .width(min: 60, ideal: 70)
-            TableColumn("Kind", sortUsing: FileBrowserSort(column: .kind)) { Text($0.kind).foregroundStyle(.secondary) }.width(min: 70, ideal: 110)
+            TableColumn("Kind", sortUsing: FileBrowserSort(column: .kind)) { Text($0.kind).foregroundStyle(.quiet) }.width(min: 70, ideal: 110)
         } rows: {
             ForEach(rows.items) { item in
                 // Drops are handled by the name cell: `dropDestination` here makes selecting slow in large folders.
@@ -431,7 +431,7 @@ private struct FileBrowserPlaceButton: View {
                 Text(place.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200).fixedSize()
             }
             .fontWeight(isCurrent ? .semibold : .regular)
-            .foregroundStyle(isCurrent ? .primary : .secondary)
+            .foregroundStyle(isCurrent ? AnyShapeStyle(.primary) : AnyShapeStyle(.quiet))
             .padding(.horizontal, 7).padding(.vertical, 4)
             .background(isTargeted ? AnyShapeStyle(.tint.opacity(0.3)) : AnyShapeStyle(.quaternary.opacity(isCurrent ? 0.6 : 0)), in: .rect(cornerRadius: 6))
             .contentShape(.rect)

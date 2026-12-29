@@ -24,7 +24,7 @@ struct SettingsView: View {
         Group {
             if model.isReady {
                 Form(content: content).formStyle(.grouped)
-            } else if let problem = model.problem {
+            } else if let problem = model.startProblem {
                 ContentUnavailableView("Couldn't load settings", systemImage: "exclamationmark.triangle", description: Text(problem))
             } else {
                 ProgressView("Loading settings…")
