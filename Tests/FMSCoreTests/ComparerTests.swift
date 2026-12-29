@@ -100,3 +100,14 @@ private func git(_ args: [String], in folder: URL) throws {
     try FileManager.default.createDirectory(at: root.appendingPathComponent("sub/.git"), withIntermediateDirectories: true)
     #expect(throws: (any Error).self) { try comparer.gitLog(root.appendingPathComponent("sub"), limit: 10) }
 }
+
+@Test func cloudOnlyFilesAreNeverCalledRemovedOrIdentical() throws {
+    func tree(_ paths: [String], cloud: [String] = []) -> FileTree {
+        var t = FileTree(entries: paths.map { FileEntry(path: $0, size: 1, modified: .now, hash: "h") }, resolve: { _ in nil })
+        t.notDownloaded = cloud
+        return t
+    }
+    let old = tree(["a.txt", "docs/b.txt", "docs2.txt"]), new = tree(["a.txt"], cloud: ["docs"])
+    #expect(try Comparer().compare(old, new).map(\.path) == ["docs2.txt"])
+    #expect(try !Comparer().areIdentical(tree(["a.txt"]), new))
+}

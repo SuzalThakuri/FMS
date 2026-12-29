@@ -228,7 +228,11 @@ final class AppModel {
     }
 
     private func tidyHistory() async {
-        do { historyNeedsAttention = try await history.prune().needsAttention } catch { problem = error.localizedDescription }
+        do {
+            let result = try await history.prune()
+            historyNeedsAttention = result.needsAttention
+            if result.removedSnapshots > 0 { for id in Array(snapshots.keys) { await loadSnapshots(id) } }
+        } catch { problem = error.localizedDescription }
         historyBytes = await history.usage()
     }
 

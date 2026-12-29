@@ -44,10 +44,19 @@ public struct Comparer: Sendable {
             }
         }
         changes += before.values.map { FileChange(path: $0.path, kind: .removed, oldSize: $0.size, oldModified: $0.modified) }
+        // Missing here may only mean "still in iCloud", so say nothing about those.
+        let unknown = Set(old.notDownloaded + new.notDownloaded)
+        if !unknown.isEmpty {
+            changes.removeAll { change in
+                let parts = change.path.split(separator: "/")
+                return parts.indices.contains { unknown.contains(parts[...$0].joined(separator: "/")) }
+            }
+        }
         return changes.sorted { $0.path < $1.path }
     }
 
     public func areIdentical(_ old: FileTree, _ new: FileTree) throws -> Bool {
+        guard old.notDownloaded.isEmpty, new.notDownloaded.isEmpty else { return false } // can't know
         // Cheap check first: no need to read any bytes if names or sizes already differ.
         func shape(_ t: FileTree) -> [String: Int64] { Dictionary(t.entries.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a }) }
         return try shape(old) == shape(new) && compare(old, new).isEmpty

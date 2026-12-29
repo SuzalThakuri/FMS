@@ -24,6 +24,8 @@ public struct FileEntry: Codable, Hashable, Sendable {
 public struct FileTree: Sendable {
     public var entries: [FileEntry]
     public var resolve: @Sendable (String) -> URL?
+    /// Files or folders that exist only in iCloud, so their contents are unknown here.
+    public var notDownloaded: [String] = []
     public init(entries: [FileEntry], resolve: @escaping @Sendable (String) -> URL?) {
         self.entries = entries; self.resolve = resolve
     }
@@ -31,17 +33,20 @@ public struct FileTree: Sendable {
     /// Throws if any part is unreadable: a comparison would otherwise call those files removed.
     public static func folder(_ root: URL) throws -> FileTree {
         var blocked: String?
-        let entries = try walk(root) { blocked = blocked ?? $0 }
+        var cloudOnly: [String] = []
+        let entries = try walk(root, unreadable: { blocked = blocked ?? $0 }, notDownloaded: { cloudOnly.append($0) })
         if let blocked {
             throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: root.appendingPathComponent(blocked).path])
         }
-        return FileTree(entries: entries, resolve: { root.appendingPathComponent($0) })
+        var tree = FileTree(entries: entries, resolve: { root.appendingPathComponent($0) })
+        tree.notDownloaded = cloudOnly
+        return tree
     }
 
     /// The user's own regular files under `root`, sorted by path. Symlinks are never followed,
     /// and iCloud files that aren't downloaded are skipped so reading them can't trigger a download.
     /// Throws if `root` is unreadable; unreadable subfolders are reported via `unreadable`.
-    public static func walk(_ root: URL, unreadable: ((String) -> Void)? = nil) throws -> [FileEntry] {
+    public static func walk(_ root: URL, unreadable: ((String) -> Void)? = nil, notDownloaded: ((String) -> Void)? = nil) throws -> [FileEntry] {
         var result: [FileEntry] = []
         func visit(_ dir: String, _ prefix: String) throws {
             for name in try FileManager.default.contentsOfDirectory(atPath: dir) {
@@ -52,7 +57,10 @@ public struct FileTree: Sendable {
                     if errno != ENOENT { unreadable?(prefix + name) } // ENOENT: deleted while walking
                     continue
                 }
-                if st.st_flags & 0x4000_0000 != 0 { continue } // SF_DATALESS
+                if st.st_flags & 0x4000_0000 != 0 { // SF_DATALESS
+                    if !JunkRules.directories.contains(name) && !JunkRules.files.contains(name) { notDownloaded?(prefix + name) }
+                    continue
+                }
                 switch st.st_mode & S_IFMT {
                 case S_IFDIR:
                     if JunkRules.directories.contains(name) { continue }
