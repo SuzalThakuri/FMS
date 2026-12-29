@@ -21,7 +21,7 @@ struct HistoryLoader<Key: Hashable, Value, Content: View>: View {
                 case .failure(let error):
                     ContentUnavailableView {
                         Label("Couldn't show this", systemImage: "exclamationmark.triangle")
-                    } description: { Text(error.localizedDescription) } actions: { Button("Try again") { number += 1 } }
+                    } description: { Text(error.localizedDescription) } actions: { Button("Try Again") { number += 1 } }
                 }
             } else { HistoryWaiting(text: waiting) }
         }
@@ -63,9 +63,9 @@ struct HistoryChangesView: View {
             VStack(alignment: .leading, spacing: Theme.gap) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(historySentence(comparison.changes)).font(.title3.weight(.semibold))
-                    Text(context).foregroundStyle(.secondary).lineLimit(2).help(context)
+                    Text(context).foregroundStyle(.quiet).lineLimit(2).help(context)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 ViewThatFits(in: .horizontal) {
                     HStack { kinds.pickerStyle(.segmented); field.frame(minWidth: 140, maxWidth: 260) }
                     HStack { kinds.pickerStyle(.menu); field }
@@ -90,7 +90,7 @@ struct HistoryChangesView: View {
             } else {
                 ContentUnavailableView {
                     Label("No matching files", systemImage: "line.3.horizontal.decrease.circle")
-                } description: { Text("Nothing here fits this filter.") } actions: { Button("Show all files") { kind = nil; text = "" } }
+                } description: { Text("Nothing here fits this filter.") } actions: { Button("Show All Files") { kind = nil; text = "" } }
             }
         }
     }
@@ -99,7 +99,7 @@ struct HistoryChangesView: View {
         Picker("Show", selection: $kind) {
             Text("All \(comparison.changes.count)").tag(FileChange.Kind?.none)
             ForEach([FileChange.Kind.modified, .added, .removed], id: \.self) { kind in
-                Text("\(kind.plainTitle) \(comparison.changes.count { $0.kind == kind })").tag(Optional(kind))
+                Text("\(kind.title) \(comparison.changes.count { $0.kind == kind })").tag(Optional(kind))
             }
         }
         .labelsHidden().fixedSize()
@@ -115,14 +115,14 @@ struct HistoryChangesView: View {
                 Image(systemName: change.kind.symbol).foregroundStyle(change.kind.color)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(change.name).lineLimit(1).truncationMode(.middle)
-                    if !change.folder.isEmpty { Text(change.folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                    if !change.folder.isEmpty { Text(change.folder).font(.caption).foregroundStyle(.quiet).lineLimit(1).truncationMode(.middle) }
                 }
                 Spacer(minLength: 4)
-                Text(change.kind.plainTitle).font(.caption).foregroundStyle(.secondary)
+                Text(change.kind.title).font(.caption).foregroundStyle(.quiet)
             }
             .help(change.path)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(change.path), \(change.kind.plainTitle)")
+            .accessibilityLabel("\(change.path), \(change.kind.title)")
         }
         .accessibilityLabel("Changed files")
     }
@@ -132,15 +132,19 @@ struct HistoryChangesView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label(change.path, systemImage: change.kind.symbol).font(.headline)
                     .lineLimit(1).truncationMode(.middle).help(change.path)
-                    .accessibilityLabel("\(change.path), \(change.kind.plainTitle)")
+                    .accessibilityLabel("\(change.path), \(change.kind.title)")
                 Group {
                     switch change.kind {
                     case .added: Text("This file is only in \(newName).")
                     case .removed: Text("This file is only in \(oldName).")
-                    case .modified: Text("\(Text("− only in \(oldName)").foregroundStyle(.red))    \(Text("+ only in \(newName)").foregroundStyle(.green))")
+                    case .modified: HStack(spacing: Theme.gap) { // separate, so a long first name can't push out the second
+                        Text("− only in \(oldName)").foregroundStyle(Theme.red).help(oldName)
+                        Text("+ only in \(newName)").foregroundStyle(Theme.green).help(newName)
+                    }
+                    .truncationMode(.middle)
                     }
                 }
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .font(.caption).foregroundStyle(.quiet).lineLimit(2)
             }
             .padding(.horizontal, Theme.padding).padding(.vertical, 10)
             Divider()
@@ -152,10 +156,6 @@ struct HistoryChangesView: View {
 private extension FileChange {
     var name: String { (path as NSString).lastPathComponent }
     var folder: String { (path as NSString).deletingLastPathComponent }
-}
-
-private extension FileChange.Kind {
-    var plainTitle: String { self == .modified ? "Changed" : title }
 }
 
 private struct HistoryDiffView: View {
@@ -214,8 +214,8 @@ private struct HistoryDiffView: View {
 
     private func row(_ line: DiffLine, _ numberWidth: CGFloat) -> some View {
         let (sign, color, word): (String, Color, String) = switch line.kind {
-        case .added: ("+", .green, "Added, ")
-        case .removed: ("−", .red, "Removed, ")
+        case .added: ("+", Theme.green, "Added, ")
+        case .removed: ("−", Theme.red, "Removed, ")
         case .context, .hunk: (" ", .clear, "")
         }
         return HStack(spacing: 8) {
@@ -223,7 +223,7 @@ private struct HistoryDiffView: View {
                 Text(line.oldNumber.map(String.init) ?? "").frame(width: numberWidth, alignment: .trailing)
                 Text(line.newNumber.map(String.init) ?? "").frame(width: numberWidth, alignment: .trailing)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             Text(sign).fontWeight(.bold).foregroundStyle(color)
             Text(line.text).fixedSize().textSelection(.enabled)
         }
@@ -236,7 +236,7 @@ private struct HistoryDiffView: View {
     }
 
     private func aside(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.quiet)
             .padding(.horizontal, Theme.gap).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.4))
@@ -247,7 +247,7 @@ private struct HistoryDiffView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.gap) {
                 Label("This kind of file can't be shown line by line", systemImage: "doc.richtext").font(.headline)
-                Text("It's either not plain text, such as a picture, or very large.").foregroundStyle(.secondary)
+                Text("It's either not plain text, such as a picture, or very large.").foregroundStyle(.quiet)
                 Grid(alignment: .leading, horizontalSpacing: Theme.padding, verticalSpacing: 8) {
                     if let size = change.oldSize { fact(oldName, size, change.oldModified) }
                     if let size = change.newSize { fact(newName, size, change.newModified) }
@@ -261,7 +261,7 @@ private struct HistoryDiffView: View {
         GridRow {
             Text(name.prefix(1).uppercased() + name.dropFirst()).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
             Text(formatted(bytes: size)).monospacedDigit()
-            if let date { Text("Edited \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary) }
+            if let date { Text("Edited \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.quiet) }
         }
     }
 }

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import FMS
 @testable import FMSCore
@@ -48,7 +49,7 @@ private func copy(_ name: String, hoursAgo: Double?, _ status: CopyStatus = .old
 @Test func projectCardTextIsPlain() {
     let latest = Snapshot(copyID: UUID(), date: now.addingTimeInterval(-86_400 * 3), fileCount: 10, added: 1, modified: 4, removed: 0)
     let first = Snapshot(copyID: latest.copyID, date: now.addingTimeInterval(-86_400 * 9), fileCount: 9, added: 9, modified: 0, removed: 0)
-    #expect(projectSnapshotText([latest, first], now: now) == "4 changed, 1 added, 0 removed, saved 3 days ago")
+    #expect(projectSnapshotText([latest, first], now: now) == "Latest snapshot: 4 changed, 1 added, 0 removed, saved 3 days ago")
     #expect(projectSnapshotText([first], now: now).hasPrefix("First snapshot, 9 files, saved "))
     #expect(projectSnapshotText([]) == "No snapshots yet")
     #expect(projectSnapshotText(nil) == "Opening history…")
@@ -61,4 +62,43 @@ private func copy(_ name: String, hoursAgo: Double?, _ status: CopyStatus = .old
     let trash = projectRemovalText(current, in: one, archive: nil)
     #expect(trash.contains("moves to the Trash") && trash.contains("your current copy") && !trash.contains("takes its place"))
     #expect(!projectRemovalText(two.copies[1], in: two, archive: nil).contains("current copy"))
+}
+
+@Test func projectPickersKeepTheStatusAndTheEndOfALongName() {
+    let name = "A very long project folder name including the client and the year"
+    let current = copy(name, hoursAgo: 9, .current), newer = copy(name + " copy", hoursAgo: 1), same = copy("Same", hoursAgo: 9, .identical)
+    let project = Project(name: "Shop", copies: [current, newer, same], pinnedCopyID: current.id)
+    #expect(projectPickerLabel(newer, in: project) == "Newer edit: A very long …e year copy")
+    #expect(projectPickerLabel(same, in: project) == "Identical: Same")
+    #expect(projectShort("exactly ten", limit: 11) == "exactly ten")
+    #expect(projectCopiesNote([newer, same], in: project) == "Identical copies have exactly the same files as the current one.")
+}
+
+/// WCAG AA: 4.5:1 for every badge and change colour, on its own tint, in light and dark.
+@MainActor @Test func themeColoursAreReadable() throws {
+    func parts(_ color: NSColor) throws -> [Double] {
+        let c = try #require(color.usingColorSpace(.sRGB))
+        return [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)
+    }
+    func luminance(_ rgb: [Double]) -> Double {
+        zip([0.2126, 0.7152, 0.0722], rgb).reduce(0) { $0 + $1.0 * ($1.1 <= 0.04045 ? $1.1 / 12.92 : pow(($1.1 + 0.055) / 1.055, 2.4)) }
+    }
+    let colours = [CopyStatus.current, .older, .identical, .archived].map(\.color) + [FileChange.Kind.added, .removed, .modified].map(\.color)
+    for name in [NSAppearance.Name.aqua, .darkAqua] {
+        var failure: (any Error)?
+        try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+            do {
+                // The window's colour is a little further from white or black than a text background, so it is the harder case in light mode.
+                for base in [NSColor.textBackgroundColor, .windowBackgroundColor] {
+                    let back = try parts(base)
+                    for colour in colours {
+                        let text = try parts(NSColor(colour)), tint = zip(text, back).map { $0 * 0.14 + $1 * 0.86 }
+                        let (a, b) = (luminance(text), luminance(tint))
+                        #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(colour) in \(name.rawValue)")
+                    }
+                }
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
 }

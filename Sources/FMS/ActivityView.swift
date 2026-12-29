@@ -36,17 +36,17 @@ struct ActivityView: View {
         let sentence = activitySentence(op)
         let path = (op.source.path as NSString).abbreviatingWithTildeInPath
         return HStack(spacing: Theme.gap) {
-            Image(systemName: symbol(op.kind)).font(.title3).foregroundStyle(.secondary).frame(width: 26).accessibilityHidden(true)
+            Image(systemName: symbol(op.kind)).font(.title3).foregroundStyle(.quiet).frame(width: 26).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sentence).help(sentence)
                 Text("\(op.date.formatted(date: .omitted, time: .shortened)) · \(path)")
-                    .font(.caption).foregroundStyle(.secondary).help(op.source.path)
+                    .font(.caption).foregroundStyle(.quiet).help(op.source.path)
             }
             .lineLimit(1).truncationMode(.middle)
             .accessibilityElement(children: .combine)
             Spacer()
             if op.undone {
-                Label("Undone", systemImage: "arrow.uturn.backward").font(.callout).foregroundStyle(.secondary)
+                Label("Undone", systemImage: "arrow.uturn.backward").font(.callout).foregroundStyle(.quiet)
             } else {
                 Button("Undo") {
                     if op.kind == .create || op.kind == .duplicate { confirming = op } else { undo(op) }

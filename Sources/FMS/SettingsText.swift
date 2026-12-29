@@ -58,3 +58,8 @@ func settingsRemovalWarning(from old: StorageLimits, to new: StorageLimits) -> S
     guard !parts.isEmpty else { return nil }
     return (parts + ["Snapshots with a note and the latest snapshot of each copy are kept. Your folders aren't touched. Deleted snapshots can't be brought back."]).joined(separator: " ")
 }
+
+extension AppSettings {
+    /// Until an editor is chosen, folders open in Finder, and the button says so.
+    var openTitle: String { editorPath == nil ? "Open in Finder" : "Open in Editor" }
+}

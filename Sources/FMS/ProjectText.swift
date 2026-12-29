@@ -51,11 +51,32 @@ func projectIsNewer(_ copy: ProjectCopy, in project: Project) -> Bool {
     return edit > (current.lastEdit ?? .distantPast)
 }
 
+/// The word on the copy's badge.
+func projectStatusTitle(_ copy: ProjectCopy, in project: Project) -> String { projectIsNewer(copy, in: project) ? "Newer edit" : copy.status.title }
+
+/// For the copy pickers. Status first and long names shortened in the middle, because pickers cut off the end.
+func projectPickerLabel(_ copy: ProjectCopy, in project: Project) -> String {
+    "\(projectStatusTitle(copy, in: project)): \(projectShort(historyCopyLabel(copy, among: project.copies), limit: 24))"
+}
+
+/// Keeps the start and the end, where copies' names usually differ.
+func projectShort(_ text: String, limit: Int) -> String {
+    text.count > limit ? "\(text.prefix(limit / 2))…\(text.suffix(limit - limit / 2 - 1))" : text
+}
+
+/// Says what the badges among `copies` mean.
+func projectCopiesNote(_ copies: [ProjectCopy], in project: Project) -> String {
+    var parts: [String] = []
+    if copies.contains(where: { $0.status == .older && !projectIsNewer($0, in: project) }) { parts.append("Older copies have different files from the current one.") }
+    if copies.contains(where: { $0.status == .identical }) { parts.append("Identical copies have exactly the same files as the current one.") }
+    return parts.joined(separator: " ")
+}
+
 /// `snapshots` must be newest first; nil while loading.
 func projectSnapshotText(_ snapshots: [Snapshot]?, now: Date = Date()) -> String {
     guard let snapshots else { return "Opening history…" }
     guard let latest = snapshots.first else { return "No snapshots yet" }
-    return "\(historySummary(latest, isOldest: snapshots.count == 1)), saved \(projectAgo(latest.date, now: now))"
+    return "\(snapshots.count == 1 ? "" : "Latest snapshot: ")\(historySummary(latest, isOldest: snapshots.count == 1)), saved \(projectAgo(latest.date, now: now))"
 }
 
 /// What archiving or trashing `copy` will do, shown before it happens.

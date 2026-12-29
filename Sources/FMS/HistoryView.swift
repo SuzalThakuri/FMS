@@ -35,14 +35,14 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: Theme.gap) {
             HStack(spacing: Theme.gap) {
                 Picker("History of", selection: Binding(get: { copy.id }, set: { copyID = $0 })) {
-                    ForEach(project.copies) { Text("\(historyCopyLabel($0, among: project.copies)) (\($0.status.title))").tag($0.id) }
+                    ForEach(project.copies) { Text(projectPickerLabel($0, in: project)).tag($0.id) }
                 }
                 .frame(maxWidth: 360).help(copy.url.path)
                 Spacer()
                 if hasGit {
                     Picker("Show", selection: $showsCommits) {
                         Text("Snapshots").tag(false)
-                        Text("Git commits").tag(true)
+                        Text("Git Commits").tag(true)
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
@@ -87,7 +87,7 @@ struct HistoryView: View {
                     : "A snapshot remembers how this folder looks. FMS saves one by itself after you stop editing for \(historyCount(model.settings.quietMinutes, "minute")).")
             } actions: {
                 if copy.status != .archived {
-                    Button("Save snapshot now") {
+                    Button("Save Snapshot Now") {
                         isBusy = true
                         Task { await model.snapshotNow(copy.id); isBusy = false }
                     }
@@ -98,7 +98,7 @@ struct HistoryView: View {
         } else if let problem = model.copyProblems[copy.id] {
             ContentUnavailableView {
                 Label("Couldn't open this history", systemImage: "exclamationmark.triangle")
-            } description: { Text(problem) } actions: { Button("Try again") { Task { await model.loadSnapshots(copy.id) } } }
+            } description: { Text(problem) } actions: { Button("Try Again") { Task { await model.loadSnapshots(copy.id) } } }
             .frame(maxHeight: .infinity)
         } else {
             HistoryWaiting(text: "Opening history…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +113,7 @@ struct HistoryView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(snapshot.date, format: .dateTime.hour().minute()).fontWeight(.medium).monospacedDigit()
                             if let note = snapshot.note { Label(note, systemImage: "text.bubble").lineLimit(2).help(note) }
-                            Text(historySummary(snapshot, isOldest: snapshot.id == list.last?.id)).font(.caption).foregroundStyle(.secondary)
+                            Text(historySummary(snapshot, isOldest: snapshot.id == list.last?.id)).font(.caption).foregroundStyle(.quiet)
                         }
                         .padding(.vertical, 3)
                         .accessibilityElement(children: .combine)
@@ -136,7 +136,6 @@ private struct HistoryDetail: View {
     @State private var refresh = 0
     @State private var isRestoring = false
     @State private var isEditingNote = false
-    @State private var note = ""
 
     /// The oldest snapshot has nothing before it, so only the changes since then mean anything.
     private var withNow: Bool { isOldest || comparesWithNow }
@@ -145,9 +144,9 @@ private struct HistoryDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Theme.gap) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(historyDayTitle(snapshot.date)), \(snapshot.date.formatted(date: .omitted, time: .shortened))").font(.title2.weight(.semibold))
+                    Text("\(historyDayTitle(snapshot.date)), \(snapshot.date.formatted(date: .omitted, time: .shortened))").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     if let note = snapshot.note { Label(note, systemImage: "text.bubble").lineLimit(3).help(note) }
-                    if isOldest { Text("\(historySummary(snapshot, isOldest: true)). Everything that changed since then is below.").foregroundStyle(.secondary) }
+                    if isOldest { Text("\(historySummary(snapshot, isOldest: true)). Everything that changed since then is below.").foregroundStyle(.quiet) }
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack { modes; Spacer(); actions }
@@ -176,18 +175,19 @@ private struct HistoryDetail: View {
             HistoryRestoreSheet(snapshot: snapshot, copyName: copy.name,
                                 parent: copy.status == .archived ? model.home : copy.url.deletingLastPathComponent(), restore: restore)
         }
-        .alert("Note for this snapshot", isPresented: $isEditingNote) {
-            TextField("Such as “Before the redesign”", text: $note)
-            Button("Save") { Task { await model.setNote(note, for: snapshot) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Snapshots with a note are kept, even when old ones are deleted to save space.") }
+        .sheet(isPresented: $isEditingNote) {
+            FileBrowserNameSheet(title: "Note for this snapshot", message: "Snapshots with a note are kept, even when old ones are deleted to save space.",
+                                 action: "Save", field: "Such as “Before the redesign”", canBeEmpty: true, name: snapshot.note ?? "") { note in
+                Task { await model.setNote(note, for: snapshot) }
+            }
+        }
     }
 
     @ViewBuilder private var modes: some View {
         if !isOldest {
             Picker("Show", selection: $comparesWithNow) {
-                Text("What changed").tag(false)
-                Text("Compare with now").tag(true)
+                Text("What Changed").tag(false)
+                Text("Compare with Now").tag(true)
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
@@ -195,10 +195,10 @@ private struct HistoryDetail: View {
 
     @ViewBuilder private var actions: some View {
         if withNow {
-            Button("Compare again", systemImage: "arrow.clockwise") { refresh += 1 }.labelStyle(.iconOnly).help("Compare again")
+            Button("Compare Again", systemImage: "arrow.clockwise") { refresh += 1 }.labelStyle(.iconOnly).help("Compare again")
         }
-        Button(snapshot.note == nil ? "Add note…" : "Edit note…") { note = snapshot.note ?? ""; isEditingNote = true }
-        Button("Restore as new folder…") { isRestoring = true }.disabled(isBusy || model.isWorking)
+        Button(snapshot.note == nil ? "Add Note…" : "Edit Note…") { isEditingNote = true }
+        Button("Restore as New Folder…") { isRestoring = true }.disabled(isBusy || model.isWorking)
     }
 }
 
@@ -214,12 +214,12 @@ private struct HistoryCommits: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Commits you made with git\(commits.count == Self.limit ? " (latest \(Self.limit))" : ""). They're separate from FMS snapshots and shown here to read only.")
-                        .font(.callout).foregroundStyle(.secondary).padding(Theme.padding)
+                        .font(.callout).foregroundStyle(.quiet).padding(Theme.padding)
                     List(commits, id: \.hash) { commit in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(commit.subject).lineLimit(2).help(commit.subject)
                             Text("\(commit.date.formatted(date: .abbreviated, time: .shortened)), \(commit.author), \(String(commit.hash.prefix(7)))")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.caption).foregroundStyle(.quiet).lineLimit(1)
                         }
                         .padding(.vertical, 3)
                         .accessibilityElement(children: .combine)

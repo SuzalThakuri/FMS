@@ -41,10 +41,10 @@ private struct SettingsGeneral: View {
     var body: some View {
         let path = model.settings.editorPath
         let name = path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Finder"
-        Section("Open in editor") {
+        Section("Open in Editor") {
             LabeledContent("Opens folders in") { Text(name).lineLimit(1).truncationMode(.middle).help(path ?? "Finder") }
             HStack {
-                Button("Choose app…", action: choose)
+                Button("Choose App…", action: choose)
                 if path != nil { Button("Use Finder") { setEditor(nil) } }
             }
             if let path, !FileManager.default.fileExists(atPath: path) {
@@ -54,11 +54,11 @@ private struct SettingsGeneral: View {
         let value = settingsWhole(minutes, in: 1...1440)
         Section {
             HStack {
-                TextField("Quiet time in minutes", text: $minutes).onSubmit { apply(value) }
-                if value != model.settings.quietMinutes { Button("Apply") { apply(value) }.disabled(value == nil) }
+                TextField("Quiet time in minutes", text: $minutes).onSubmit(apply)
+                if value != model.settings.quietMinutes { Button("Apply", action: apply).disabled(value == nil) }
             }
             if value == nil { Label("Enter a whole number of minutes, from 1 to 1440.", systemImage: "exclamationmark.circle") }
-            Text("FMS saves a snapshot once you've stopped editing a folder for this long.").font(.callout).foregroundStyle(.secondary)
+            Text("FMS saves a snapshot once you've stopped editing a folder for this long.").font(.callout).foregroundStyle(.quiet)
         } header: {
             Text("Automatic snapshots")
         }
@@ -70,7 +70,7 @@ private struct SettingsGeneral: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.allowedContentTypes = [.application]
         panel.prompt = "Choose"
-        panel.message = "Choose the app that “Open in editor” should use."
+        panel.message = "Choose the app that “Open in Editor” should use."
         if panel.runModal() == .OK, let url = panel.url { setEditor(url.path) }
     }
 
@@ -80,8 +80,9 @@ private struct SettingsGeneral: View {
         Task { await model.update(new) }
     }
 
-    private func apply(_ value: Int?) {
-        guard let value, value != model.settings.quietMinutes else { return }
+    /// Reads what is typed now: SwiftUI can keep an old version of an action, with an old value in it.
+    private func apply() {
+        guard let value = settingsWhole(minutes, in: 1...1440), value != model.settings.quietMinutes else { return }
         var new = model.settings
         new.quietMinutes = value
         Task { await model.update(new) }
@@ -102,7 +103,7 @@ private struct SettingsHistory: View {
             if model.historyNeedsAttention {
                 Label {
                     Text("History is over its size limit, and what's left is protected: snapshots with a note and the latest of each copy. Raise the limit, or remove notes you no longer need.")
-                } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.orange) }
             }
         }
         Section {
@@ -114,22 +115,22 @@ private struct SettingsHistory: View {
                 HStack {
                     Spacer()
                     Button("Revert") { draft = SettingsDraft(model.settings.limits) }
-                    Button("Apply") { apply(result) }.buttonStyle(.borderedProminent).disabled((try? result.get()) == nil)
+                    Button("Apply") { apply() }.buttonStyle(.borderedProminent).disabled((try? result.get()) == nil)
                 }
             }
-            Text("Old snapshots are deleted to stay within these limits. Snapshots with a note are never deleted.").font(.callout).foregroundStyle(.secondary)
+            Text("Old snapshots are deleted to stay within these limits. Snapshots with a note are never deleted.").font(.callout).foregroundStyle(.quiet)
         } header: {
             Text("Limits")
         }
-        .onSubmit { apply(draft.limits()) }
+        .onSubmit(apply)
         .onChange(of: model.settings.limits, initial: true) { draft = SettingsDraft(model.settings.limits) }
         .confirmationDialog("Delete older snapshots?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { pending in
-            Button("Apply and delete", role: .destructive) { save(pending.limits) }
+            Button("Apply and Delete", role: .destructive) { save(pending.limits) }
         } message: { Text($0.warning) }
     }
 
-    private func apply(_ result: Result<StorageLimits, SettingsProblem>) {
-        guard case .success(let limits) = result, limits != model.settings.limits else { return }
+    private func apply() {
+        guard case .success(let limits) = draft.limits(), limits != model.settings.limits else { return }
         if let warning = settingsRemovalWarning(from: model.settings.limits, to: limits) { confirming = (limits, warning) } else { save(limits) }
     }
 

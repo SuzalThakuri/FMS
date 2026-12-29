@@ -22,14 +22,14 @@ struct MenuBarView: View {
                 Text("Current copies")
                 ForEach(recent, id: \.copy.id) { item in
                     Menu(short(item.copy.name == item.project.name ? item.project.name : "\(item.project.name): \(item.copy.name)")) {
-                        Button("Open in editor") { model.openInEditor(item.copy.url) }
-                        Button("Save snapshot now") { save(item.copy) }.disabled(model.isWorking)
+                        Button(model.settings.openTitle) { model.openInEditor(item.copy.url) }
+                        Button("Save Snapshot Now") { save(item.copy) }.disabled(model.isWorking)
                     }
                 }
             }
             if let result { Text(result) }
         }
-        if model.problem != nil { Button("Something went wrong. Show in FMS", action: open) }
+        if model.problem != nil { Button("Something Went Wrong. Show in FMS", action: open) }
         Divider()
         Button(model.isScanning ? "Rescanning…" : "Rescan") { Task { await model.rescan() } }
             .disabled(model.isScanning || !model.isReady || !model.settings.onboarded)
@@ -52,5 +52,5 @@ struct MenuBarView: View {
     }
 
     /// Menus grow as wide as their longest title.
-    private func short(_ text: String) -> String { text.count > 60 ? "\(text.prefix(30))…\(text.suffix(28))" : text }
+    private func short(_ text: String) -> String { projectShort(text, limit: 60) }
 }
