@@ -56,8 +56,10 @@ extension FileChange.Kind {
 /// Icon and word together, so status never depends on colour alone.
 struct StatusBadge: View {
     let status: CopyStatus
+    /// An "older" copy edited after the pinned current one: calling it Older would mislead.
+    var isNewer = false
     var body: some View {
-        Label(status.title, systemImage: status.symbol)
+        Label(isNewer ? "Newer edit" : status.title, systemImage: status.symbol)
             .font(.caption.weight(.semibold))
             .foregroundStyle(status.color)
             .padding(.horizontal, 8).padding(.vertical, 3)

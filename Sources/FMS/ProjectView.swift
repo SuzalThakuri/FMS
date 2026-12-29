@@ -241,7 +241,7 @@ private struct ProjectCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.gap) {
             HStack {
-                StatusBadge(status: copy.status)
+                StatusBadge(status: copy.status, isNewer: projectIsNewer(copy, in: project))
                 Spacer()
                 if !isMissing {
                     Menu("More actions for \(copy.name)", systemImage: "ellipsis.circle") { actions }

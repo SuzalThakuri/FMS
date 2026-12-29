@@ -45,6 +45,12 @@ func projectNewerThanPinned(_ project: Project, missing: Set<String> = []) -> Pr
         .max { ($0.lastEdit ?? .distantPast) < ($1.lastEdit ?? .distantPast) }
 }
 
+/// Edited after the current copy, which only happens when that one was pinned.
+func projectIsNewer(_ copy: ProjectCopy, in project: Project) -> Bool {
+    guard copy.status == .older, let edit = copy.lastEdit, let current = project.copies.first(where: { $0.status == .current }) else { return false }
+    return edit > (current.lastEdit ?? .distantPast)
+}
+
 /// `snapshots` must be newest first; nil while loading.
 func projectSnapshotText(_ snapshots: [Snapshot]?, now: Date = Date()) -> String {
     guard let snapshots else { return "Opening history…" }

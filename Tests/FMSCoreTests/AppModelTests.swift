@@ -41,7 +41,14 @@ private func modelWithShop() async throws -> (AppModel, URL) {
     #expect(model.copy(shop.id)?.url.path == renamed.path)
     await model.archive(copy.url)
     #expect(model.copy(copy.id)?.status == .archived)
+    // Moving it out by hand must clear "Archived" as well, and undoing that must bring it back.
+    try FileManager.default.createDirectory(at: home.appendingPathComponent("Elsewhere"), withIntermediateDirectories: true)
+    let archiving = try #require(model.operations.first)
+    await model.move(try #require(model.copy(copy.id)?.url), into: home.appendingPathComponent("Elsewhere"))
+    #expect(model.copy(copy.id)?.status != .archived)
     await model.undo(try #require(model.operations.first))
+    #expect(model.copy(copy.id)?.status == .archived)
+    await model.undo(archiving)
     #expect(model.copy(copy.id)?.url.path == copy.url.path && model.copy(copy.id)?.status != .archived)
     #expect(model.problem == nil)
 }

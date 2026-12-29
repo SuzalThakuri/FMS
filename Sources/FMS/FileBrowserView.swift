@@ -406,7 +406,7 @@ private struct FileBrowserTable: View, @preconcurrency Equatable {
 private struct FileBrowserStatusCell: View {
     let model: AppModel
     let url: URL
-    var body: some View { if let copy = model.copy(at: url) { StatusBadge(status: copy.status) } }
+    var body: some View { if let copy = model.copy(at: url) { StatusBadge(status: copy.status, isNewer: model.project(containing: copy.id).map { projectIsNewer(copy, in: $0) } ?? false) } }
 }
 
 /// A shortcut or part of the path. Items can be dropped on it.

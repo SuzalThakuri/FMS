@@ -113,8 +113,11 @@ final class AppModel {
                 foundSoFar = 0
                 let before = revision
                 let found = try await ProjectScanner().discover(in: home) { n in Task { @MainActor in self.foundSoFar = n } }
-                let existing = projects, memory = memory
-                let grouped = await Task.detached {
+                var existing = projects
+                let memory = memory
+                // An archived copy deleted in Finder is dropped too; `memory` reconnects it if it comes back.
+                for p in existing.indices { existing[p].copies.removeAll { $0.status == .archived && !FileManager.default.fileExists(atPath: $0.url.path) } }
+                let grouped = await Task.detached { [existing] in
                     CopyGrouper.group(found, existing: CopyMemory.reconcile(existing, memory: memory, found: found.map(\.url))).map(Self.markIdentical)
                 }.value
                 if revision != before { rescanWanted = true; continue }
@@ -373,7 +376,8 @@ final class AppModel {
                 guard path == from || path.hasPrefix(from + "/") else { continue }
                 if isGone { projects[p].copies.remove(at: c); continue }
                 projects[p].copies[c].url = URL(fileURLWithPath: to + path.dropFirst(from.count), isDirectory: true)
-                if op.kind == .archive { projects[p].copies[c].status = op.undone ? .older : .archived }
+                let isArchived = projects[p].copies[c].url.path.hasPrefix(archiveRoot.path + "/")
+                if isArchived { projects[p].copies[c].status = .archived } else if projects[p].copies[c].status == .archived { projects[p].copies[c].status = .older }
             }
             projects[p] = CopyGrouper.classify(projects[p], identical: Set(projects[p].copies.filter { $0.status == .identical }.map(\.id)))
         }
